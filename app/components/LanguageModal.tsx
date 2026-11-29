@@ -7,6 +7,8 @@ const LANGS: { code: string; label: string; native: string }[] = [
   { code: "en-IN", label: "English", native: "English" },
   { code: "hi-IN", label: "Hindi", native: "हिंदी" },
   { code: "kn-IN", label: "Kannada", native: "ಕನ್ನಡ" },
+  { code: "ta-IN", label: "Tamil", native: "தமிழ்" },
+  { code: "te-IN", label: "Telugu", native: "తెలుగు" },
 ];
 
 export default function LanguageModal({ onPick }: { onPick: (lang: string) => void }) {

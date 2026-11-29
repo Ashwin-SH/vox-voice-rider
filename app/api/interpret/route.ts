@@ -80,7 +80,7 @@ function historyLine(body: Body): string {
 }
 
 const SYSTEM = `You map an Indian delivery rider's spoken command to ONE intent by MEANING.
-The rider may speak English, Hindi, Kannada, Tamil, or mixed (Hinglish / Kannada-English) — understand intent, not exact words.
+The rider may speak English, Hindi, Kannada, Tamil, Telugu, or any Indian language, or mix them (Hinglish, Kannada-English, etc.) — understand intent, not exact words.
 Intents: ${JSON.stringify(INTENTS)}.
 Guidance: GO_ONLINE = the rider wants to start receiving rides ("go online", "start"). ACCEPT_ORDER / REJECT_ORDER = take or decline the current ride request. QUERY_EARNINGS = asking how much they've earned/made. QUERY_DISTANCE = asking how far the pickup or drop is. CANCEL_RIDE = cancel the current request.
 Use the recent conversation (if given) to resolve context — follow-ups, pronouns ("call them", "how far now"), and corrections ("no, I meant…"). Riders speak casually and don't use fixed keywords; infer intent from meaning and the current ride state.
