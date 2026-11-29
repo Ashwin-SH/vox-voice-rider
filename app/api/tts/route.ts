@@ -4,6 +4,18 @@ import { jsonError } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// VOX has ONE consistent voice (rohan), with the rest as fallbacks: if a reply fails
+// to synthesize (bad response / timeout) we try the next voice before giving up and
+// letting the client drop to the browser. SARVAM_SPEAKER overrides the ordered list
+// (first = primary). Read per-request so it reflects config added at runtime.
+function speakerPool(): string[] {
+  const p = (process.env.SARVAM_SPEAKER?.trim() || "rohan,rahul,tanya")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return p.length ? p : ["rohan"]; // never an empty pool (e.g. a malformed env value)
+}
+
 // POST /api/tts { text, lang } -> Sarvam Bulbul audio (WAV). Server-side key.
 // 503 when no key, so the client falls back to the browser's speech synthesis.
 export async function POST(request: Request) {
@@ -36,19 +48,42 @@ export async function POST(request: Request) {
       /* keep English */
     }
   }
-  try {
-    const res = await fetch("https://api.sarvam.ai/text-to-speech", {
-      method: "POST",
-      headers: { "api-subscription-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({ text, target_language_code: lang, speaker: "priya", model: "bulbul:v3" }),
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return jsonError("TTS failed", 502, await res.text());
-    const data = (await res.json()) as { audios?: string[] };
-    const b64 = data.audios?.[0];
-    if (!b64) return jsonError("No audio returned", 502);
-    return new NextResponse(Buffer.from(b64, "base64"), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store" } });
-  } catch (e) {
-    return jsonError("TTS error", 502, e);
+  // enable_preprocessing gives better prosody on numbers/English in mixed text; a
+  // slightly slower pace reads warmer. Clamp pace to Bulbul's 0.3–3 range so a
+  // typo'd SARVAM_PACE can't 502 every call into the robotic browser fallback.
+  const pace = Math.min(3, Math.max(0.3, Number(process.env.SARVAM_PACE) || 0.95));
+  const pool = speakerPool();
+  // Try the primary voice; fall back to the next ONLY for a speaker-specific failure
+  // (HTTP 400 = bad/unavailable speaker, or an empty audio payload). A 401/403/429
+  // or a network/timeout isn't speaker-specific — retrying a different voice would
+  // just triple the load while Sarvam is throttling, so we stop and let the client
+  // fall back to the browser. Normally only the first voice (rohan) runs.
+  let lastDetail: unknown = "no speaker configured";
+  for (const speaker of pool) {
+    let res: Response;
+    try {
+      res = await fetch("https://api.sarvam.ai/text-to-speech", {
+        method: "POST",
+        headers: { "api-subscription-key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({ text, target_language_code: lang, speaker, model: "bulbul:v3", enable_preprocessing: true, pace }),
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch (e) {
+      lastDetail = e; // network/timeout — not speaker-specific, don't hammer
+      break;
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { audios?: string[] };
+      const b64 = data.audios?.[0];
+      if (b64) {
+        return new NextResponse(Buffer.from(b64, "base64"), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-VOX-Speaker": speaker } });
+      }
+      lastDetail = "no audio returned"; // odd but speaker-specific enough to retry
+      continue;
+    }
+    lastDetail = await res.text();
+    if (res.status !== 400) break; // 401/403/429/5xx → not speaker-specific, stop
+    // 400 → likely a bad/unavailable speaker name; try the next one.
   }
+  return jsonError("TTS failed", 502, lastDetail);
 }
