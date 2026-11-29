@@ -28,7 +28,8 @@ const CUES: { intent: IntentType; words: string[] }[] = [
   { intent: "CANCEL_RIDE", words: ["cancel ride", "cancel the ride", "cancel order", "ride cancel", "cancel maadi", "band karo", "cancel this"] },
   { intent: "ACCEPT_ORDER", words: ["accept", "le lo", "lelo", "le lenge", "haan le", "swikar", "howdu", "take it", "accept maadi", "accept karo", "order le", "yes take", "take this", "i'll take it",
     // Kannada "sweekar/sikar" (accept) family — "naanu sikar sithene", "e rider sikar vagithe", etc.
-    "sikar", "sikkar", "sweekar", "swikaar", "sikaris", "sweekaris", "sikarisu", "sikara", " tagotini", "tagothini", "tagonti", "accept madtini", "accept agide"] },
+    // (substring match, so "sikar"/"sweekar" already cover -is/-isu/-a suffixes).
+    "sikar", "sikkar", "sweekar", "swikaar", "tagotini", "tagothini", "tagonti"] },
 ];
 
 const YES = ["yes", "yeah", "yep", "haan", "haa", "ok", "okay", "sari", "howdu", "theek", "confirm", "record it", "correct", "right", "ho gaya"];

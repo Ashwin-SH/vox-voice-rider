@@ -266,8 +266,10 @@ export function useVoice() {
             else resolve();
           };
           audio.onended = () => finishOnce(false);
-          // onerror also fires when stopSpeaking() clears src — a deliberate cut, so no fallback.
-          audio.onerror = () => finishOnce(false);
+          // A genuine decode error should still fall back to the browser voice; but
+          // stopSpeaking() (deliberate cut) nulls audioRef first, so only fall back
+          // when this is still the current audio.
+          audio.onerror = () => finishOnce(audioRef.current === audio);
           audio.play().catch((err: unknown) => {
             // pause()/src="" from stopSpeaking rejects play() with AbortError, and a
             // newer utterance swaps audioRef — both are deliberate: don't fall back.
