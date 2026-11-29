@@ -22,6 +22,7 @@ function extForType(type: string): string {
 export function useVoice() {
   const recogRef = useRef<SpeechRecognition | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null); // the currently-playing Sarvam audio
   // Chrome populates the voice list asynchronously (getVoices() is [] on a fresh
   // page and fills on 'voiceschanged'). Cache it so even the FIRST spoken line can
   // use a good voice instead of the robotic default.
@@ -85,30 +86,58 @@ export function useVoice() {
     }
   }, []);
 
-  const speak = useCallback((text: string, lang: string) => {
+  // Cut off whatever VOX is currently saying (browser synthesis AND Sarvam audio),
+  // so only one voice is ever heard at a time — the latest utterance wins.
+  const stopSpeaking = useCallback(() => {
     try {
-      const synth = window.speechSynthesis;
-      if (!synth || !text) return;
-      synth.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = lang;
-      // Prefer a higher-quality voice for this language when the browser has one
-      // (Google/Natural/Neural voices sound far less robotic than the default).
-      const base = lang.split("-")[0];
-      const voices = voicesRef.current.length ? voicesRef.current : synth.getVoices();
-      const match =
-        voices.find((v) => v.lang === lang && /google|natural|neural|online/i.test(v.name)) ??
-        voices.find((v) => v.lang.startsWith(base) && /google|natural|neural|online/i.test(v.name)) ??
-        voices.find((v) => v.lang === lang) ??
-        voices.find((v) => v.lang.startsWith(base));
-      if (match) u.voice = match;
-      u.rate = 0.95;
-      u.pitch = 1.0;
-      synth.speak(u);
+      window.speechSynthesis?.cancel();
     } catch {
       /* ignore */
     }
+    const a = audioRef.current;
+    if (a) {
+      try {
+        a.pause();
+        a.src = "";
+      } catch {
+        /* ignore */
+      }
+      audioRef.current = null;
+    }
   }, []);
+
+  // Resolves when the utterance finishes (or fails), so callers can tie UI state to
+  // the real end of speech rather than a length estimate.
+  const speak = useCallback(
+    (text: string, lang: string): Promise<void> =>
+      new Promise((resolve) => {
+        try {
+          const synth = window.speechSynthesis;
+          if (!synth || !text) return resolve();
+          stopSpeaking();
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = lang;
+          // Prefer a higher-quality voice for this language when the browser has one
+          // (Google/Natural/Neural voices sound far less robotic than the default).
+          const base = lang.split("-")[0];
+          const voices = voicesRef.current.length ? voicesRef.current : synth.getVoices();
+          const match =
+            voices.find((v) => v.lang === lang && /google|natural|neural|online/i.test(v.name)) ??
+            voices.find((v) => v.lang.startsWith(base) && /google|natural|neural|online/i.test(v.name)) ??
+            voices.find((v) => v.lang === lang) ??
+            voices.find((v) => v.lang.startsWith(base));
+          if (match) u.voice = match;
+          u.rate = 0.95;
+          u.pitch = 1.0;
+          u.onend = () => resolve();
+          u.onerror = () => resolve();
+          synth.speak(u);
+        } catch {
+          resolve();
+        }
+      }),
+    [stopSpeaking]
+  );
 
   // --- Sarvam path (used when the server has SARVAM_API_KEY) ---------------
   // Record the mic → /api/stt (Sarvam Saarika). Auto-stops after `maxMs`;
@@ -204,9 +233,14 @@ export function useVoice() {
   }, []);
 
   // Speak via Sarvam Bulbul (natural Indian voice); fall back to the browser.
+  // Resolves when playback ends. Crucially, a DELIBERATE interrupt (stopSpeaking from
+  // a tap or a newer utterance) must NOT fall back to the browser voice — otherwise it
+  // would replay the just-cancelled line and re-create the overlap. Only a genuine
+  // fetch / play failure falls back.
   const speakSarvam = useCallback(
-    async (text: string, lang: string) => {
+    async (text: string, lang: string): Promise<void> => {
       if (!text) return;
+      stopSpeaking(); // cut any previous reply/announcement first — one voice at a time
       let url: string | null = null;
       try {
         const res = await fetch("/api/tts", {
@@ -220,19 +254,39 @@ export function useVoice() {
         url = URL.createObjectURL(blob);
         const u = url;
         const audio = new Audio(u);
-        audio.onended = () => URL.revokeObjectURL(u);
-        audio.onerror = () => URL.revokeObjectURL(u);
-        await audio.play();
+        audioRef.current = audio;
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finishOnce = (fallback: boolean) => {
+            if (done) return;
+            done = true;
+            URL.revokeObjectURL(u);
+            if (audioRef.current === audio) audioRef.current = null;
+            if (fallback) void speak(text, lang).then(resolve);
+            else resolve();
+          };
+          audio.onended = () => finishOnce(false);
+          // A genuine decode error should still fall back to the browser voice; but
+          // stopSpeaking() (deliberate cut) nulls audioRef first, so only fall back
+          // when this is still the current audio.
+          audio.onerror = () => finishOnce(audioRef.current === audio);
+          audio.play().catch((err: unknown) => {
+            // pause()/src="" from stopSpeaking rejects play() with AbortError, and a
+            // newer utterance swaps audioRef — both are deliberate: don't fall back.
+            const interrupted = (err as DOMException)?.name === "AbortError" || audioRef.current !== audio;
+            finishOnce(!interrupted);
+          });
+        });
       } catch {
         if (url) URL.revokeObjectURL(url);
-        speak(text, lang); // browser synthesis fallback
+        await speak(text, lang); // genuine fetch/TTS failure → browser fallback
       }
     },
-    [speak]
+    [speak, stopSpeaking]
   );
 
   return useMemo(
-    () => ({ isSupported, listen, stop, speak, listenSarvam, stopRecording, speakSarvam }),
-    [isSupported, listen, stop, speak, listenSarvam, stopRecording, speakSarvam]
+    () => ({ isSupported, listen, stop, speak, stopSpeaking, listenSarvam, stopRecording, speakSarvam }),
+    [isSupported, listen, stop, speak, stopSpeaking, listenSarvam, stopRecording, speakSarvam]
   );
 }

@@ -55,3 +55,9 @@ test("read-back handles punctuated yes/no (Sarvam returns punctuation)", () => {
   // punctuation must not break amount extraction
   assert.equal(interpret("collected 320 rupees.").amount, 320);
 });
+
+test("Kannada accept variants (sikar/sweekar family) → ACCEPT_ORDER", () => {
+  for (const p of ["naanu sikar sithene", "nanu rider sikar sithene", "nanige e rider sikar vagithe", "sweekaris maadi"]) {
+    assert.equal(interpret(p).intent, "ACCEPT_ORDER", `"${p}" should accept`);
+  }
+});

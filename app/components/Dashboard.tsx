@@ -124,6 +124,11 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const voiceLangRef = useRef(voiceLang);
   voiceLangRef.current = voiceLang;
   const replyLangRef = useRef("en-IN");
+  const voiceRef = useRef<VoiceState>(voice);
+  voiceRef.current = voice;
+  const [speaking, setSpeaking] = useState(false); // true while VOX is talking (any line) — pauses the wake word
+  const speakSeq = useRef(0); // tags each utterance so a cut earlier one can't clear a later one's state
+  const speakSafety = useRef<ReturnType<typeof setTimeout> | null>(null);
   const traceId = useRef(0);
 
   // The in-flight ride (an AVAILABLE order is an offer, owned by the sim; a PAID
@@ -134,14 +139,45 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     setTrace((t) => [...t, { ...e, id: traceId.current++, at: Date.now() }].slice(-60));
   }, []);
 
-  // Speak a system line (offer read-out, arrival cue) in the rider's language.
-  const announce = useCallback(
-    (text: string) => {
-      if (!text) return;
-      if (hasSarvam) void speech.speakSarvam(text, replyLangRef.current);
-      else speech.speak(text, voiceLangRef.current);
+  // Speak a system line (offer read-out, arrival cue) in the rider's language. While
+  // it plays we mark VOX "speaking" (only if it was idle) so the wake word pauses and
+  // doesn't mis-hear VOX's own voice as a command — which otherwise produced a stray
+  // "I didn't catch that" on top of the announcement. Auto-clears after an estimate.
+  // Speak a line and HOLD the `speaking` flag until it actually finishes (both
+  // speak/speakSarvam resolve on real end), so the wake word stays paused for the
+  // whole utterance — not a length estimate. Each call is sequence-tagged: a newer
+  // utterance (which cuts the older via stopSpeaking) owns the flag, so the cut
+  // older one can't clear it early. Used for BOTH system cues and spoken replies.
+  const say = useCallback(
+    (text: string, lang?: string): Promise<void> => {
+      if (!text) return Promise.resolve();
+      const l = lang ?? replyLangRef.current;
+      const seq = ++speakSeq.current;
+      setSpeaking(true);
+      if (speakSafety.current) clearTimeout(speakSafety.current);
+      speakSafety.current = setTimeout(() => { if (speakSeq.current === seq) setSpeaking(false); }, 15000);
+      const done = () => {
+        if (speakSeq.current !== seq) return; // a newer utterance now owns the flag
+        if (speakSafety.current) clearTimeout(speakSafety.current);
+        setSpeaking(false);
+      };
+      const p = hasSarvam ? speech.speakSarvam(text, l) : speech.speak(text, voiceLangRef.current);
+      void p.then(done);
+      return p;
     },
     [hasSarvam, speech]
+  );
+
+  // System cue (offer read-out, arrival). Skip while the rider is mid-interaction so
+  // VOX doesn't talk over an open mic.
+  const announce = useCallback(
+    (text: string) => {
+      const interacting =
+        voiceRef.current === "listening" || voiceRef.current === "processing";
+      if (interacting) return;
+      void say(text);
+    },
+    [say]
   );
 
   const plat = PLATFORMS[platform];
@@ -232,6 +268,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   useEffect(() => () => {
     if (resetTimer.current) clearTimeout(resetTimer.current);
     if (paidTimer.current) clearTimeout(paidTimer.current);
+    if (speakSafety.current) clearTimeout(speakSafety.current);
   }, []);
 
   // A hazard report is transient; an emergency stays until the rider dismisses it.
@@ -380,7 +417,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     async (transcript: string, confidence: number, language: string | undefined) => {
       const replyLang = language ?? replyLangRef.current;
       if (language) replyLangRef.current = language;
-      const sp = (t: string) => (hasSarvam ? speech.speakSarvam(t, replyLang) : speech.speak(t, voiceLangRef.current));
+      const sp = (t: string) => say(t, replyLang); // holds the speaking flag until the reply actually ends
 
       if (!transcript.trim()) {
         setFeedback("I didn't catch that — say it again.");
@@ -509,7 +546,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       const res = await send(intent, kind, opts);
       void sp(res?.feedback ?? "");
     },
-    [hasSarvam, speech, pendingConfirm, activeOrder, send, confirmCash, cancelConfirm, pushTrace]
+    [hasSarvam, speech, pendingConfirm, activeOrder, send, confirmCash, cancelConfirm, pushTrace, say]
   );
 
   // Push-to-talk (and wake): listen on the mic, then run the shared pipeline.
@@ -525,14 +562,17 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       return;
     }
     voiceActiveRef.current = true;
+    speech.stopSpeaking(); // cut any in-progress announcement so it doesn't overlap
+    speakSeq.current++; // invalidate any pending clear from the line we just cut
+    setSpeaking(false);
+    if (speakSafety.current) clearTimeout(speakSafety.current);
     try {
       // Simulated STT failure (dev): the capture "fails" — recover via retry/manual.
       if (sttFailRef.current) {
         sttFailRef.current = false;
         setSimStt(false);
         setFeedback("Couldn't hear you (simulated) — tap VOX to retry, or use manual controls.");
-        if (hasSarvam) void speech.speakSarvam("I couldn't hear you. Please try again.", replyLangRef.current);
-        else speech.speak("I couldn't hear you. Please try again.", voiceLangRef.current);
+        void say("I couldn't hear you. Please try again.");
         flash("blocked", 1700);
         return;
       }
@@ -550,7 +590,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     } finally {
       voiceActiveRef.current = false;
     }
-  }, [voice, hasSarvam, speech, voiceLang, processUtterance]);
+  }, [voice, hasSarvam, speech, voiceLang, processUtterance, say]);
 
   // Inject a realistic noisy/ambiguous utterance through the SAME pipeline (dev) —
   // so misheard-recovery is demoable on demand, not left to chance.
@@ -568,7 +608,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const toggleSimStt = useCallback(() => setSimStt((v) => { const n = !v; sttFailRef.current = n; return n; }), []);
   const toggleSimNet = useCallback(() => setSimNet((v) => { const n = !v; netFailRef.current = n; return n; }), []);
 
-  useWakeWord(wakeOn && wakeSupported && voice === "idle", handleVoice, wakeStopRef);
+  useWakeWord(wakeOn && wakeSupported && voice === "idle" && !speaking, handleVoice, wakeStopRef);
 
   const curStep = stepIndex(activeOrder?.status ?? null);
 
