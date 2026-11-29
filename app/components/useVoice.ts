@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 export interface VoiceResult {
   transcript: string;
@@ -22,6 +22,17 @@ function extForType(type: string): string {
 export function useVoice() {
   const recogRef = useRef<SpeechRecognition | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  // Chrome populates the voice list asynchronously (getVoices() is [] on a fresh
+  // page and fills on 'voiceschanged'). Cache it so even the FIRST spoken line can
+  // use a good voice instead of the robotic default.
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.speechSynthesis) return;
+    const load = () => { voicesRef.current = window.speechSynthesis.getVoices(); };
+    load();
+    window.speechSynthesis.addEventListener?.("voiceschanged", load);
+    return () => window.speechSynthesis.removeEventListener?.("voiceschanged", load);
+  }, []);
 
   const isSupported =
     typeof window !== "undefined" &&
@@ -84,7 +95,7 @@ export function useVoice() {
       // Prefer a higher-quality voice for this language when the browser has one
       // (Google/Natural/Neural voices sound far less robotic than the default).
       const base = lang.split("-")[0];
-      const voices = synth.getVoices();
+      const voices = voicesRef.current.length ? voicesRef.current : synth.getVoices();
       const match =
         voices.find((v) => v.lang === lang && /google|natural|neural|online/i.test(v.name)) ??
         voices.find((v) => v.lang.startsWith(base) && /google|natural|neural|online/i.test(v.name)) ??

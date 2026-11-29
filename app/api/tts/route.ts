@@ -4,21 +4,24 @@ import { jsonError } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// VOX rotates among a small pool of Bulbul v3 voices so it doesn't sound like one
-// fixed robot. SARVAM_SPEAKER can override the pool (comma-separated, or a single
-// name to pin one voice). A module-level `lastSpeaker` avoids repeating the same
-// voice twice in a row, so it audibly switches on every reply.
-const SPEAKER_POOL = (process.env.SARVAM_SPEAKER?.trim() || "tanya,rahul,rohan")
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
+// VOX draws its voice from a pool (SARVAM_SPEAKER, comma-separated; a single name
+// pins one voice). `lastSpeaker` is module-level so the choice persists across
+// requests and never repeats twice in a row. The pool itself is read per-request
+// (like the rest of the app reads env), so it reflects a key/config added at runtime.
 let lastSpeaker: string | null = null;
 
-function pickSpeaker(): string {
-  if (SPEAKER_POOL.length <= 1) return SPEAKER_POOL[0] ?? "priya";
-  const choices = SPEAKER_POOL.filter((s) => s !== lastSpeaker);
-  const pool = choices.length ? choices : SPEAKER_POOL;
-  const s = pool[Math.floor(Math.random() * pool.length)];
+function speakerPool(): string[] {
+  return (process.env.SARVAM_SPEAKER?.trim() || "tanya,rahul,rohan")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function pickSpeaker(pool: string[]): string {
+  if (pool.length <= 1) return pool[0] ?? "priya";
+  const choices = pool.filter((s) => s !== lastSpeaker);
+  const c = choices.length ? choices : pool;
+  const s = c[Math.floor(Math.random() * c.length)];
   lastSpeaker = s;
   return s;
 }
@@ -57,8 +60,10 @@ export async function POST(request: Request) {
   }
   // A different voice each reply (from the pool). enable_preprocessing gives better
   // prosody on numbers/English in mixed text; a slightly slower pace reads warmer.
-  const speaker = pickSpeaker();
-  const pace = Number(process.env.SARVAM_PACE) || 0.95;
+  const speaker = pickSpeaker(speakerPool());
+  // Clamp to Bulbul's accepted range so a typo'd SARVAM_PACE can't 502 the call
+  // (which would silently fall back to the robotic browser voice).
+  const pace = Math.min(3, Math.max(0.3, Number(process.env.SARVAM_PACE) || 0.95));
   try {
     const res = await fetch("https://api.sarvam.ai/text-to-speech", {
       method: "POST",
