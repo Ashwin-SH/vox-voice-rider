@@ -4,6 +4,25 @@ import { jsonError } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// VOX rotates among a small pool of Bulbul v3 voices so it doesn't sound like one
+// fixed robot. SARVAM_SPEAKER can override the pool (comma-separated, or a single
+// name to pin one voice). A module-level `lastSpeaker` avoids repeating the same
+// voice twice in a row, so it audibly switches on every reply.
+const SPEAKER_POOL = (process.env.SARVAM_SPEAKER?.trim() || "tanya,rahul,rohan")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+let lastSpeaker: string | null = null;
+
+function pickSpeaker(): string {
+  if (SPEAKER_POOL.length <= 1) return SPEAKER_POOL[0] ?? "priya";
+  const choices = SPEAKER_POOL.filter((s) => s !== lastSpeaker);
+  const pool = choices.length ? choices : SPEAKER_POOL;
+  const s = pool[Math.floor(Math.random() * pool.length)];
+  lastSpeaker = s;
+  return s;
+}
+
 // POST /api/tts { text, lang } -> Sarvam Bulbul audio (WAV). Server-side key.
 // 503 when no key, so the client falls back to the browser's speech synthesis.
 export async function POST(request: Request) {
@@ -36,11 +55,9 @@ export async function POST(request: Request) {
       /* keep English */
     }
   }
-  // Voice can be swapped without a code change (valid bulbul:v3 speakers incl. priya,
-  // neha, pooja, shreya, tanya, rahul, rohan, dev, …). enable_preprocessing gives
-  // better prosody on numbers/English in mixed text; a slightly slower pace reads
-  // warmer and less robotic.
-  const speaker = process.env.SARVAM_SPEAKER?.trim() || "priya";
+  // A different voice each reply (from the pool). enable_preprocessing gives better
+  // prosody on numbers/English in mixed text; a slightly slower pace reads warmer.
+  const speaker = pickSpeaker();
   const pace = Number(process.env.SARVAM_PACE) || 0.95;
   try {
     const res = await fetch("https://api.sarvam.ai/text-to-speech", {
@@ -53,7 +70,7 @@ export async function POST(request: Request) {
     const data = (await res.json()) as { audios?: string[] };
     const b64 = data.audios?.[0];
     if (!b64) return jsonError("No audio returned", 502);
-    return new NextResponse(Buffer.from(b64, "base64"), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store" } });
+    return new NextResponse(Buffer.from(b64, "base64"), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-VOX-Speaker": speaker } });
   } catch (e) {
     return jsonError("TTS error", 502, e);
   }
