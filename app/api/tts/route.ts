@@ -9,10 +9,11 @@ export const dynamic = "force-dynamic";
 // letting the client drop to the browser. SARVAM_SPEAKER overrides the ordered list
 // (first = primary). Read per-request so it reflects config added at runtime.
 function speakerPool(): string[] {
-  return (process.env.SARVAM_SPEAKER?.trim() || "rohan,rahul,tanya")
+  const p = (process.env.SARVAM_SPEAKER?.trim() || "rohan,rahul,tanya")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  return p.length ? p : ["rohan"]; // never an empty pool (e.g. a malformed env value)
 }
 
 // POST /api/tts { text, lang } -> Sarvam Bulbul audio (WAV). Server-side key.
@@ -52,31 +53,37 @@ export async function POST(request: Request) {
   // typo'd SARVAM_PACE can't 502 every call into the robotic browser fallback.
   const pace = Math.min(3, Math.max(0.3, Number(process.env.SARVAM_PACE) || 0.95));
   const pool = speakerPool();
-  // Try the primary voice; on a failure, fall back to the next voice before giving
-  // up. Normally only the first (rohan) runs, so it stays one call per reply.
+  // Try the primary voice; fall back to the next ONLY for a speaker-specific failure
+  // (HTTP 400 = bad/unavailable speaker, or an empty audio payload). A 401/403/429
+  // or a network/timeout isn't speaker-specific — retrying a different voice would
+  // just triple the load while Sarvam is throttling, so we stop and let the client
+  // fall back to the browser. Normally only the first voice (rohan) runs.
   let lastDetail: unknown = "no speaker configured";
   for (const speaker of pool) {
+    let res: Response;
     try {
-      const res = await fetch("https://api.sarvam.ai/text-to-speech", {
+      res = await fetch("https://api.sarvam.ai/text-to-speech", {
         method: "POST",
         headers: { "api-subscription-key": key, "Content-Type": "application/json" },
         body: JSON.stringify({ text, target_language_code: lang, speaker, model: "bulbul:v3", enable_preprocessing: true, pace }),
         signal: AbortSignal.timeout(10000),
       });
-      if (!res.ok) {
-        lastDetail = await res.text();
-        continue; // try the next voice
-      }
+    } catch (e) {
+      lastDetail = e; // network/timeout — not speaker-specific, don't hammer
+      break;
+    }
+    if (res.ok) {
       const data = (await res.json()) as { audios?: string[] };
       const b64 = data.audios?.[0];
-      if (!b64) {
-        lastDetail = "no audio returned";
-        continue;
+      if (b64) {
+        return new NextResponse(Buffer.from(b64, "base64"), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-VOX-Speaker": speaker } });
       }
-      return new NextResponse(Buffer.from(b64, "base64"), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-VOX-Speaker": speaker } });
-    } catch (e) {
-      lastDetail = e; // network/timeout → try the next voice
+      lastDetail = "no audio returned"; // odd but speaker-specific enough to retry
+      continue;
     }
+    lastDetail = await res.text();
+    if (res.status !== 400) break; // 401/403/429/5xx → not speaker-specific, stop
+    // 400 → likely a bad/unavailable speaker name; try the next one.
   }
   return jsonError("TTS failed", 502, lastDetail);
 }
