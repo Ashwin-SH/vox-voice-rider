@@ -48,12 +48,12 @@ export default function RideMap({ rider, pickup, drop, pickupName, dropName, nav
   const dest = navTarget === "pickup" ? p : navTarget === "drop" ? d : null;
 
   const grid = [];
-  for (let x = 0; x <= W; x += 34) grid.push(<line key={`gx${x}`} x1={x} y1={0} x2={x} y2={H} stroke="var(--border)" strokeWidth={1} opacity={0.35} />);
-  for (let y = 0; y <= H; y += 34) grid.push(<line key={`gy${y}`} x1={0} y1={y} x2={W} y2={y} stroke="var(--border)" strokeWidth={1} opacity={0.35} />);
+  for (let x = 0; x <= W; x += 34) grid.push(<line key={`gx${x}`} x1={x} y1={0} x2={x} y2={H} stroke="#d7dbe0" strokeWidth={1} opacity={0.7} />);
+  for (let y = 0; y <= H; y += 34) grid.push(<line key={`gy${y}`} x1={0} y1={y} x2={W} y2={y} stroke="#d7dbe0" strokeWidth={1} opacity={0.7} />);
 
   return (
-    <div style={{ position: "relative", width: "100%", borderRadius: 16, overflow: "hidden", border: "1px solid var(--border)", background: "linear-gradient(160deg, #0d141d, #0a0f16)" }}>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ display: "block" }} role="img" aria-label="Rider map">
+    <div style={{ position: "relative", width: "100%", height: "100%", minHeight: 200, borderRadius: 16, overflow: "hidden", border: "1px solid var(--border)", background: "#e8ebee" }}>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="100%" preserveAspectRatio="xMidYMid slice" style={{ display: "block" }} role="img" aria-label="Rider map">
         {grid}
         {/* Base route pickup → drop */}
         {active && p && d && (

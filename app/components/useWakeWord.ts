@@ -19,13 +19,17 @@ import { useEffect, useRef, type MutableRefObject } from "react";
 export function useWakeWord(
   active: boolean,
   onWake: () => void,
-  stopRef?: MutableRefObject<() => void>
+  stopRef?: MutableRefObject<() => void>,
+  onStatus?: (s: "listening" | "error" | "stopped") => void
 ) {
   const onWakeRef = useRef(onWake);
   onWakeRef.current = onWake;
+  const onStatusRef = useRef(onStatus);
+  onStatusRef.current = onStatus;
 
   useEffect(() => {
     if (!active) return;
+    const report = (s: "listening" | "error" | "stopped") => onStatusRef.current?.(s);
     const Ctor =
       (window as unknown as { SpeechRecognition?: typeof SpeechRecognition }).SpeechRecognition ??
       (window as unknown as { webkitSpeechRecognition?: typeof SpeechRecognition }).webkitSpeechRecognition;
@@ -68,6 +72,7 @@ export function useWakeWord(
       r.continuous = true;
       r.interimResults = true;
       r.maxAlternatives = 1;
+      r.onstart = () => report("listening"); // the browser is actually capturing now
       r.onresult = (e: SpeechRecognitionEvent) => {
         consecutiveErrors = 0; // a result means the backend is working again
         for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -89,16 +94,22 @@ export function useWakeWord(
         // Mic permission denied / unavailable → stop retrying (avoid a hot loop).
         if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
           stopped = true;
+          report("stopped");
           return;
         }
         // Benign and expected: 'aborted' is our own rec.abort() (stale-session /
         // visibility), 'no-speech' is ordinary silence. Don't count these — a quiet
         // room would otherwise trip the backoff and silently kill the wake word.
         if (ev.error === "no-speech" || ev.error === "aborted") return;
-        // Real failures ('network' on venue wifi, 'audio-capture', …) can repeat on
-        // every restart — back off after a few so we don't spin forever.
+        // Real failures ('network' on venue wifi — the browser's speech backend is
+        // unreachable, 'audio-capture', …) can repeat on every restart. Surface it and
+        // back off after a few so we don't spin forever.
+        report("error");
         consecutiveErrors += 1;
-        if (consecutiveErrors >= 4) stopped = true;
+        if (consecutiveErrors >= 4) {
+          stopped = true;
+          report("stopped");
+        }
       };
       r.onend = () => {
         // Only the CURRENT session restarts; a stale session's onend (e.g. the one we

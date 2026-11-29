@@ -15,12 +15,22 @@ interface Body {
   transcript?: string;
   awaitingConfirm?: boolean;
   status?: string;
+  history?: { role: string; text: string }[]; // recent conversation turns, for context
 }
 
+// Clear, unambiguous commands whose keyword == intent regardless of ride state. When
+// the rule interpreter is already confident about one of these, we skip the LLM
+// entirely — instant, and there's nothing for the model to add. Everything else
+// (state-sensitive actions, free/contextual phrasing) still goes to the model.
+const FAST_INTENTS = new Set<IntentType>([
+  "ACCEPT_ORDER", "REJECT_ORDER", "GO_ONLINE", "NEXT_ORDER", "CANCEL_RIDE",
+  "EMERGENCY", "REPORT_HAZARD", "CALL_CUSTOMER", "QUERY_EARNINGS", "QUERY_DISTANCE",
+]);
+
 // POST /api/interpret — turn a (multilingual) transcript into a structured intent
-// BY MEANING. With Gemini or Sarvam the model understands any language/phrasing
-// (Kannada, Hindi, mixed); with no key it uses the deterministic rule interpreter.
-// Keys never leave the server; any model failure falls back so the path never dies.
+// BY MEANING. A rules-fast path answers clear commands instantly; anything else goes
+// to the India-tuned Sarvam model (with conversation history, so it's context-aware),
+// then Gemini, then rules. Keys never leave the server; failures fall back safely.
 export async function POST(request: Request) {
   let body: Body;
   try {
@@ -31,9 +41,16 @@ export async function POST(request: Request) {
   const transcript = (body.transcript ?? "").trim().slice(0, 500);
   if (!transcript) return jsonError("Missing 'transcript'", 400);
 
-  // Sarvam first — it's the India-tuned model for Kannada/Hindi/mixed, which is
-  // the point. Gemini is the secondary understanding path.
+  const rules = interpret(transcript, { awaitingConfirm: body.awaitingConfirm });
   const sarvam = process.env.SARVAM_API_KEY?.trim();
+  const gemini = process.env.GEMINI_API_KEY?.trim();
+
+  // Fast path: a clearly-keyworded, unambiguous intent → skip the LLM round-trip.
+  // (Only matters when a model is configured; keyless already returns rules.)
+  if ((sarvam || gemini) && !body.awaitingConfirm && FAST_INTENTS.has(rules.intent)) {
+    return NextResponse.json({ ...rules, source: "rules-fast", transcript });
+  }
+
   if (sarvam) {
     try {
       const s = await interpretWithSarvam(transcript, body, sarvam);
@@ -42,7 +59,6 @@ export async function POST(request: Request) {
       console.error("[interpret] sarvam failed, trying next:", e);
     }
   }
-  const gemini = process.env.GEMINI_API_KEY?.trim();
   if (gemini) {
     try {
       const g = await interpretWithGemini(transcript, body, gemini);
@@ -51,14 +67,23 @@ export async function POST(request: Request) {
       console.error("[interpret] gemini failed, falling back to rules:", e);
     }
   }
-  const r = interpret(transcript, { awaitingConfirm: body.awaitingConfirm });
-  return NextResponse.json({ ...r, source: "rules" });
+  return NextResponse.json({ ...rules, source: "rules", transcript });
+}
+
+// Recent conversation as a short text block, so the model can resolve context
+// ("call them", "how far now", continuations) instead of treating each line fresh.
+function historyLine(body: Body): string {
+  const h = (body.history ?? []).slice(-6);
+  if (!h.length) return "";
+  const lines = h.map((t) => `${t.role === "vox" ? "VOX" : "Rider"}: ${String(t.text).slice(0, 120)}`).join("\n");
+  return `\nRecent conversation (for context):\n${lines}`;
 }
 
 const SYSTEM = `You map an Indian delivery rider's spoken command to ONE intent by MEANING.
 The rider may speak English, Hindi, Kannada, Tamil, or mixed (Hinglish / Kannada-English) — understand intent, not exact words.
 Intents: ${JSON.stringify(INTENTS)}.
 Guidance: GO_ONLINE = the rider wants to start receiving rides ("go online", "start"). ACCEPT_ORDER / REJECT_ORDER = take or decline the current ride request. QUERY_EARNINGS = asking how much they've earned/made. QUERY_DISTANCE = asking how far the pickup or drop is. CANCEL_RIDE = cancel the current request.
+Use the recent conversation (if given) to resolve context — follow-ups, pronouns ("call them", "how far now"), and corrections ("no, I meant…"). Riders speak casually and don't use fixed keywords; infer intent from meaning and the current ride state.
 For cash, extract the rupee amount as a number. If the rider is answering a yes/no confirmation, set isYes or isNo.
 Reply with ONLY compact JSON: {"intent":"...","amount":<number>,"isYes":<bool>,"isNo":<bool>}. Omit fields that don't apply. Use UNKNOWN if genuinely unclear.`;
 
@@ -98,7 +123,7 @@ async function interpretWithSarvam(transcript: string, body: Body, key: string):
         temperature: 0,
         messages: [
           { role: "system", content: SYSTEM },
-          { role: "user", content: `${ctxLine(body)}\nRider said: "${transcript}"` },
+          { role: "user", content: `${ctxLine(body)}${historyLine(body)}\nRider just said: "${transcript}"` },
         ],
       }),
     });
@@ -118,7 +143,7 @@ async function interpretWithGemini(transcript: string, body: Body, key: string):
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         signal,
         body: JSON.stringify({
-          contents: [{ parts: [{ text: `${SYSTEM}\n${ctxLine(body)}\nRider said: "${transcript}"` }] }],
+          contents: [{ parts: [{ text: `${SYSTEM}\n${ctxLine(body)}${historyLine(body)}\nRider just said: "${transcript}"` }] }],
           generationConfig: { responseMimeType: "application/json", temperature: 0 },
         }),
       }
