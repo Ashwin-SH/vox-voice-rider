@@ -144,16 +144,21 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const announce = useCallback(
     (text: string) => {
       if (!text) return;
-      if (voiceRef.current === "idle") {
+      const interacting =
+        voiceRef.current === "listening" || voiceRef.current === "processing" || voiceRef.current === "confirm";
+      if (!interacting) {
+        if (resetTimer.current) clearTimeout(resetTimer.current); // a prior flash must not flip us idle mid-announcement
         setVoice("speaking");
         if (announceTimer.current) clearTimeout(announceTimer.current);
-        announceTimer.current = setTimeout(
-          () => setVoice((v) => (v === "speaking" ? "idle" : v)),
-          Math.min(12000, 1400 + text.length * 55)
-        );
+        // safety net only — the real clear comes from the speech-ended promise below
+        announceTimer.current = setTimeout(() => setVoice((v) => (v === "speaking" ? "idle" : v)), 15000);
       }
-      if (hasSarvam) void speech.speakSarvam(text, replyLangRef.current);
-      else speech.speak(text, voiceLangRef.current);
+      const clearSpeaking = () => {
+        if (announceTimer.current) clearTimeout(announceTimer.current);
+        setVoice((v) => (v === "speaking" ? "idle" : v));
+      };
+      const p = hasSarvam ? speech.speakSarvam(text, replyLangRef.current) : speech.speak(text, voiceLangRef.current);
+      void p.then(clearSpeaking);
     },
     [hasSarvam, speech]
   );

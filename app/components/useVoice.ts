@@ -106,30 +106,38 @@ export function useVoice() {
     }
   }, []);
 
-  const speak = useCallback((text: string, lang: string) => {
-    try {
-      const synth = window.speechSynthesis;
-      if (!synth || !text) return;
-      stopSpeaking();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = lang;
-      // Prefer a higher-quality voice for this language when the browser has one
-      // (Google/Natural/Neural voices sound far less robotic than the default).
-      const base = lang.split("-")[0];
-      const voices = voicesRef.current.length ? voicesRef.current : synth.getVoices();
-      const match =
-        voices.find((v) => v.lang === lang && /google|natural|neural|online/i.test(v.name)) ??
-        voices.find((v) => v.lang.startsWith(base) && /google|natural|neural|online/i.test(v.name)) ??
-        voices.find((v) => v.lang === lang) ??
-        voices.find((v) => v.lang.startsWith(base));
-      if (match) u.voice = match;
-      u.rate = 0.95;
-      u.pitch = 1.0;
-      synth.speak(u);
-    } catch {
-      /* ignore */
-    }
-  }, [stopSpeaking]);
+  // Resolves when the utterance finishes (or fails), so callers can tie UI state to
+  // the real end of speech rather than a length estimate.
+  const speak = useCallback(
+    (text: string, lang: string): Promise<void> =>
+      new Promise((resolve) => {
+        try {
+          const synth = window.speechSynthesis;
+          if (!synth || !text) return resolve();
+          stopSpeaking();
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = lang;
+          // Prefer a higher-quality voice for this language when the browser has one
+          // (Google/Natural/Neural voices sound far less robotic than the default).
+          const base = lang.split("-")[0];
+          const voices = voicesRef.current.length ? voicesRef.current : synth.getVoices();
+          const match =
+            voices.find((v) => v.lang === lang && /google|natural|neural|online/i.test(v.name)) ??
+            voices.find((v) => v.lang.startsWith(base) && /google|natural|neural|online/i.test(v.name)) ??
+            voices.find((v) => v.lang === lang) ??
+            voices.find((v) => v.lang.startsWith(base));
+          if (match) u.voice = match;
+          u.rate = 0.95;
+          u.pitch = 1.0;
+          u.onend = () => resolve();
+          u.onerror = () => resolve();
+          synth.speak(u);
+        } catch {
+          resolve();
+        }
+      }),
+    [stopSpeaking]
+  );
 
   // --- Sarvam path (used when the server has SARVAM_API_KEY) ---------------
   // Record the mic → /api/stt (Sarvam Saarika). Auto-stops after `maxMs`;
@@ -225,8 +233,12 @@ export function useVoice() {
   }, []);
 
   // Speak via Sarvam Bulbul (natural Indian voice); fall back to the browser.
+  // Resolves when playback ends. Crucially, a DELIBERATE interrupt (stopSpeaking from
+  // a tap or a newer utterance) must NOT fall back to the browser voice — otherwise it
+  // would replay the just-cancelled line and re-create the overlap. Only a genuine
+  // fetch / play failure falls back.
   const speakSarvam = useCallback(
-    async (text: string, lang: string) => {
+    async (text: string, lang: string): Promise<void> => {
       if (!text) return;
       stopSpeaking(); // cut any previous reply/announcement first — one voice at a time
       let url: string | null = null;
@@ -243,16 +255,29 @@ export function useVoice() {
         const u = url;
         const audio = new Audio(u);
         audioRef.current = audio;
-        const cleanup = () => {
-          URL.revokeObjectURL(u);
-          if (audioRef.current === audio) audioRef.current = null;
-        };
-        audio.onended = cleanup;
-        audio.onerror = cleanup;
-        await audio.play();
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finishOnce = (fallback: boolean) => {
+            if (done) return;
+            done = true;
+            URL.revokeObjectURL(u);
+            if (audioRef.current === audio) audioRef.current = null;
+            if (fallback) void speak(text, lang).then(resolve);
+            else resolve();
+          };
+          audio.onended = () => finishOnce(false);
+          // onerror also fires when stopSpeaking() clears src — a deliberate cut, so no fallback.
+          audio.onerror = () => finishOnce(false);
+          audio.play().catch((err: unknown) => {
+            // pause()/src="" from stopSpeaking rejects play() with AbortError, and a
+            // newer utterance swaps audioRef — both are deliberate: don't fall back.
+            const interrupted = (err as DOMException)?.name === "AbortError" || audioRef.current !== audio;
+            finishOnce(!interrupted);
+          });
+        });
       } catch {
         if (url) URL.revokeObjectURL(url);
-        speak(text, lang); // browser synthesis fallback
+        await speak(text, lang); // genuine fetch/TTS failure → browser fallback
       }
     },
     [speak, stopSpeaking]
