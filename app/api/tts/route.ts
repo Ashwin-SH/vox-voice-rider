@@ -36,11 +36,17 @@ export async function POST(request: Request) {
       /* keep English */
     }
   }
+  // Voice can be swapped without a code change (valid bulbul:v3 speakers incl. priya,
+  // neha, pooja, shreya, tanya, rahul, rohan, dev, …). enable_preprocessing gives
+  // better prosody on numbers/English in mixed text; a slightly slower pace reads
+  // warmer and less robotic.
+  const speaker = process.env.SARVAM_SPEAKER?.trim() || "priya";
+  const pace = Number(process.env.SARVAM_PACE) || 0.95;
   try {
     const res = await fetch("https://api.sarvam.ai/text-to-speech", {
       method: "POST",
       headers: { "api-subscription-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({ text, target_language_code: lang, speaker: "priya", model: "bulbul:v3" }),
+      body: JSON.stringify({ text, target_language_code: lang, speaker, model: "bulbul:v3", enable_preprocessing: true, pace }),
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) return jsonError("TTS failed", 502, await res.text());

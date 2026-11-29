@@ -81,7 +81,18 @@ export function useVoice() {
       synth.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = lang;
-      u.rate = 1.0;
+      // Prefer a higher-quality voice for this language when the browser has one
+      // (Google/Natural/Neural voices sound far less robotic than the default).
+      const base = lang.split("-")[0];
+      const voices = synth.getVoices();
+      const match =
+        voices.find((v) => v.lang === lang && /google|natural|neural|online/i.test(v.name)) ??
+        voices.find((v) => v.lang.startsWith(base) && /google|natural|neural|online/i.test(v.name)) ??
+        voices.find((v) => v.lang === lang) ??
+        voices.find((v) => v.lang.startsWith(base));
+      if (match) u.voice = match;
+      u.rate = 0.95;
+      u.pitch = 1.0;
       synth.speak(u);
     } catch {
       /* ignore */
