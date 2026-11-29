@@ -703,7 +703,19 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
 
       {/* Rider status strip */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", background: "var(--surface)", borderBottom: "1px solid var(--border)" }}>
-        <button onClick={() => (sim.online ? sim.goOffline() : sim.goOnline())}
+        <button
+          onClick={() => {
+            if (sim.online) {
+              // Going offline: silence VOX immediately (cut any read-out/reply in flight).
+              speech.stopSpeaking();
+              speakSeq.current++;
+              setSpeaking(false);
+              if (speakSafety.current) clearTimeout(speakSafety.current);
+              sim.goOffline();
+            } else {
+              sim.goOnline();
+            }
+          }}
           style={{ padding: "6px 12px", borderRadius: 999, cursor: "pointer", fontSize: 12, fontWeight: 800, background: sim.online ? "#15a34a" : "var(--surface-2)", color: sim.online ? "#fff" : "var(--text)", border: sim.online ? "none" : "1px solid var(--border)" }}>
           {sim.online ? (connected ? "● Online" : "● Offline") : "Go Online"}
         </button>
