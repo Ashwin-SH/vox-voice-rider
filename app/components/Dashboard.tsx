@@ -127,6 +127,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const voiceLangRef = useRef(voiceLang);
   voiceLangRef.current = voiceLang;
   const replyLangRef = useRef("en-IN");
+  const langLockedRef = useRef(false); // true when the rider explicitly picked a language (vs. skip/auto)
   const voiceRef = useRef<VoiceState>(voice);
   voiceRef.current = voice;
   const [speaking, setSpeaking] = useState(false); // true while VOX is talking (any line) — pauses the wake word
@@ -226,6 +227,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       if (savedLang) {
         setVoiceLang(savedLang);
         replyLangRef.current = savedLang;
+        langLockedRef.current = localStorage.getItem("vox.langLocked") === "1";
       } else {
         setLangPicked(false); // first visit → show the language modal
       }
@@ -234,12 +236,14 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     }
   }, []);
 
-  const handlePickLang = useCallback((lang: string) => {
+  const handlePickLang = useCallback((lang: string, locked: boolean) => {
     setVoiceLang(lang);
     replyLangRef.current = lang;
+    langLockedRef.current = locked;
     setLangPicked(true);
     try {
       localStorage.setItem("vox.lang", lang);
+      localStorage.setItem("vox.langLocked", locked ? "1" : "0");
     } catch {
       /* ignore */
     }
@@ -442,8 +446,11 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   // so BOTH real speech and an injected test utterance go through the exact same path.
   const processUtterance = useCallback(
     async (transcript: string, confidence: number, language: string | undefined) => {
-      const replyLang = language ?? replyLangRef.current;
-      if (language) replyLangRef.current = language;
+      // If the rider explicitly picked a language, ALWAYS reply in it (never let a
+      // per-utterance auto-detect override their choice). Only when they skipped the
+      // modal (auto mode) do we follow the detected language.
+      const replyLang = langLockedRef.current ? replyLangRef.current : language ?? replyLangRef.current;
+      if (language && !langLockedRef.current) replyLangRef.current = language;
       const sp = (t: string) => say(t, replyLang); // holds the speaking flag until the reply actually ends
 
       if (!transcript.trim()) {
