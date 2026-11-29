@@ -9,7 +9,7 @@ const STATUS_LIST = ORDER_STATUSES.map((x) => `'${x}'`).join(", ");
 // responses either use PUBLIC or strip it, so it reaches a client only via the
 // CALL side effect).
 export const ORDER_COLS_PUBLIC =
-  "id, rider_id, status, pickup_name, pickup_lat, pickup_lng, drop_name, drop_lat, drop_lng, distance_km, earnings, cod_amount, customer_name, created_at";
+  "id, rider_id, status, kind, pickup_name, pickup_lat, pickup_lng, drop_name, drop_lat, drop_lng, distance_km, earnings, cod_amount, customer_name, created_at";
 export const ORDER_COLS_FULL = `${ORDER_COLS_PUBLIC}, customer_phone`;
 
 // A single pooled connection. We DON'T connect at import time, so the app
@@ -56,6 +56,7 @@ export async function ensureSchema(): Promise<void> {
           id            TEXT PRIMARY KEY,
           rider_id      TEXT REFERENCES riders(id),
           status        TEXT NOT NULL DEFAULT 'AVAILABLE',
+          kind          TEXT NOT NULL DEFAULT 'ride',
           pickup_name   TEXT NOT NULL,
           pickup_lat    DOUBLE PRECISION NOT NULL,
           pickup_lng    DOUBLE PRECISION NOT NULL,
@@ -91,6 +92,7 @@ export async function ensureSchema(): Promise<void> {
       // Idempotent migrations for PRE-EXISTING volumes: CREATE TABLE IF NOT EXISTS
       // won't add a new column or constraint to a table that already exists.
       await p.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cod_amount INTEGER NOT NULL DEFAULT 0`);
+      await p.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'ride'`);
       // Backfill the seed orders' COD on an old volume (seed won't re-run once the
       // table is non-empty); only touches rows still at the 0 default.
       await p.query(`
@@ -122,13 +124,18 @@ export async function ensureSchema(): Promise<void> {
 // Deterministic demo scenario — real-ish Bengaluru coordinates so the geofence math
 // is meaningful. Order matters: the journey offers these oldest-first. Keep this the
 // single source of truth so seed() and resetScenario() stay identical.
-type SeedOrder = [string, string, number, number, string, number, number, number, number, number, string, string];
-// distance_km is kept consistent with the haversine of the pickup/drop coords, so
-// the spoken read-out, the nav strip and QUERY_DISTANCE all agree.
+// kind, id, pickup_name, p_lat, p_lng, drop_name, d_lat, d_lng, distance_km, earnings, cod, customer, phone.
+// distance_km is kept consistent with the haversine of the coords (read-out / nav / QUERY_DISTANCE agree).
+type SeedOrder = [string, string, string, number, number, string, number, number, number, number, number, string, string];
 const SEED_ORDERS: SeedOrder[] = [
-  ["ord_1001", "Jayanagar 4th Block", 12.925, 77.5938, "BTM Layout", 12.9166, 77.6101, 2.0, 84, 320, "Priya", "+91 90000 11111"],
-  ["ord_1002", "Koramangala", 12.9352, 77.6245, "HSR Layout", 12.9116, 77.6389, 3.0, 66, 250, "Arjun", "+91 90000 22222"],
-  ["ord_1003", "Indiranagar", 12.9719, 77.6412, "Domlur", 12.9609, 77.6387, 1.3, 48, 180, "Sana", "+91 90000 33333"],
+  // Rapido — ride-hailing (passenger pickup → drop)
+  ["ride", "ord_1001", "Jayanagar 4th Block", 12.925, 77.5938, "BTM Layout", 12.9166, 77.6101, 2.0, 84, 320, "Priya", "+91 90000 11111"],
+  ["ride", "ord_1002", "Koramangala", 12.9352, 77.6245, "HSR Layout", 12.9116, 77.6389, 3.0, 66, 250, "Arjun", "+91 90000 22222"],
+  ["ride", "ord_1003", "Indiranagar", 12.9719, 77.6412, "Domlur", 12.9609, 77.6387, 1.3, 48, 180, "Sana", "+91 90000 33333"],
+  // Zomato — food delivery (restaurant pickup → customer)
+  ["food", "ord_f01", "Truffles, Koramangala", 12.9352, 77.6245, "HSR Layout", 12.9116, 77.6389, 3.1, 52, 480, "Rohan", "+91 90000 44444"],
+  ["food", "ord_f02", "Meghana Foods, Residency Rd", 12.9718, 77.6033, "Indiranagar", 12.9719, 77.6412, 4.1, 58, 620, "Divya", "+91 90000 55555"],
+  ["food", "ord_f03", "Empire, Church Street", 12.9746, 77.609, "Richmond Town", 12.959, 77.599, 2.0, 44, 340, "Kabir", "+91 90000 66666"],
 ];
 
 async function insertSeed(client: PoolClient): Promise<void> {
@@ -140,8 +147,8 @@ async function insertSeed(client: PoolClient): Promise<void> {
   for (const o of SEED_ORDERS) {
     await client.query(
       `INSERT INTO orders
-        (id, status, pickup_name, pickup_lat, pickup_lng, drop_name, drop_lat, drop_lng, distance_km, earnings, cod_amount, customer_name, customer_phone)
-       VALUES ($1,'AVAILABLE',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        (kind, id, status, pickup_name, pickup_lat, pickup_lng, drop_name, drop_lat, drop_lng, distance_km, earnings, cod_amount, customer_name, customer_phone)
+       VALUES ($1,$2,'AVAILABLE',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        ON CONFLICT (id) DO NOTHING`,
       o
     );

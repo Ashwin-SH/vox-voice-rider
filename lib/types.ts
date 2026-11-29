@@ -25,10 +25,15 @@ export interface Rider {
   available: boolean;
 }
 
+// Which workflow a job belongs to — drives the platform skin's scenario pool and
+// terminology (ride-hailing vs food delivery). The engine treats both identically.
+export type OrderKind = "ride" | "food";
+
 export interface Order {
   id: string;
   rider_id: string | null;
   status: OrderStatus;
+  kind: OrderKind;
   pickup_name: string;
   pickup_lat: number;
   pickup_lng: number;

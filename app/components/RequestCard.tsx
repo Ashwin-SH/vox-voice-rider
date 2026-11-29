@@ -11,6 +11,9 @@ export default function RequestCard({
   onAccept,
   onReject,
   disabled,
+  requestLabel = "New ride request",
+  pickupLabel = "Pickup",
+  dropLabel = "Drop",
 }: {
   offer: Order;
   secsLeft: number;
@@ -18,6 +21,9 @@ export default function RequestCard({
   onAccept: () => void;
   onReject: () => void;
   disabled?: boolean;
+  requestLabel?: string;
+  pickupLabel?: string;
+  dropLabel?: string;
 }) {
   const pct = Math.max(0, Math.min(100, (secsLeft / total) * 100));
   const urgent = secsLeft <= 6;
@@ -35,7 +41,7 @@ export default function RequestCard({
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
         <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: 1, color: "var(--accent)", textTransform: "uppercase" }}>
-          ● New ride request
+          ● {requestLabel}
         </span>
         <span style={{ fontSize: 13, fontWeight: 800, fontFamily: "ui-monospace, Menlo, monospace", color: urgent ? "var(--danger)" : "var(--text)" }}>
           {secsLeft}s
@@ -48,11 +54,11 @@ export default function RequestCard({
 
       <div style={{ display: "flex", gap: 10, marginBottom: 6 }}>
         <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 11, color: "var(--muted)" }}>Pickup</div>
+          <div style={{ fontSize: 11, color: "var(--muted)" }}>{pickupLabel}</div>
           <div style={{ fontSize: 15, fontWeight: 700 }}>{offer.pickup_name}</div>
         </div>
         <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 11, color: "var(--muted)" }}>Drop</div>
+          <div style={{ fontSize: 11, color: "var(--muted)" }}>{dropLabel}</div>
           <div style={{ fontSize: 15, fontWeight: 700 }}>{offer.drop_name}</div>
         </div>
       </div>
