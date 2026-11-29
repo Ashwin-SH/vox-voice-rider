@@ -108,10 +108,11 @@ export async function ensureSchema(): Promise<void> {
         EXCEPTION WHEN duplicate_object THEN NULL; END $$;
       `);
 
-      const { rows } = await p.query<{ n: string }>(`SELECT count(*)::text AS n FROM orders`);
-      if (rows[0]?.n === "0") {
-        await seed(p);
-      }
+      // Idempotent seed (ON CONFLICT DO NOTHING): inserts any missing demo rows
+      // without disturbing existing ones or their progress. Run unconditionally (not
+      // only when the table is empty) so NEW scenario rows — e.g. the food orders
+      // added after a volume already held the ride orders — still land on upgrade.
+      await seed(p);
     })().catch((e) => {
       // Reset so a later request can retry (e.g. DB still starting up).
       schemaReady = null;
