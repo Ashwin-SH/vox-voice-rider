@@ -420,9 +420,11 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       const sp = (t: string) => say(t, replyLang); // holds the speaking flag until the reply actually ends
 
       if (!transcript.trim()) {
-        setFeedback("I didn't catch that — say it again.");
-        void sp("I didn't catch that. Please say it again.");
-        flash("blocked", 1500);
+        // Empty capture = silence, or a wake-word false trigger (the rider did
+        // nothing). Go quiet — don't SPEAK a nag, which would collide with the next
+        // ride's read-out. Visual hint only; tapping VOX tries again.
+        setFeedback("Didn't catch that — tap VOX to try again.");
+        setVoice("idle");
         return;
       }
       setVoice("processing");
