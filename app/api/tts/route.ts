@@ -4,26 +4,15 @@ import { jsonError } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// VOX draws its voice from a pool (SARVAM_SPEAKER, comma-separated; a single name
-// pins one voice). `lastSpeaker` is module-level so the choice persists across
-// requests and never repeats twice in a row. The pool itself is read per-request
-// (like the rest of the app reads env), so it reflects a key/config added at runtime.
-let lastSpeaker: string | null = null;
-
+// VOX has ONE consistent voice (rohan), with the rest as fallbacks: if a reply fails
+// to synthesize (bad response / timeout) we try the next voice before giving up and
+// letting the client drop to the browser. SARVAM_SPEAKER overrides the ordered list
+// (first = primary). Read per-request so it reflects config added at runtime.
 function speakerPool(): string[] {
-  return (process.env.SARVAM_SPEAKER?.trim() || "tanya,rahul,rohan")
+  return (process.env.SARVAM_SPEAKER?.trim() || "rohan,rahul,tanya")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-}
-
-function pickSpeaker(pool: string[]): string {
-  if (pool.length <= 1) return pool[0] ?? "priya";
-  const choices = pool.filter((s) => s !== lastSpeaker);
-  const c = choices.length ? choices : pool;
-  const s = c[Math.floor(Math.random() * c.length)];
-  lastSpeaker = s;
-  return s;
 }
 
 // POST /api/tts { text, lang } -> Sarvam Bulbul audio (WAV). Server-side key.
@@ -58,25 +47,36 @@ export async function POST(request: Request) {
       /* keep English */
     }
   }
-  // A different voice each reply (from the pool). enable_preprocessing gives better
-  // prosody on numbers/English in mixed text; a slightly slower pace reads warmer.
-  const speaker = pickSpeaker(speakerPool());
-  // Clamp to Bulbul's accepted range so a typo'd SARVAM_PACE can't 502 the call
-  // (which would silently fall back to the robotic browser voice).
+  // enable_preprocessing gives better prosody on numbers/English in mixed text; a
+  // slightly slower pace reads warmer. Clamp pace to Bulbul's 0.3–3 range so a
+  // typo'd SARVAM_PACE can't 502 every call into the robotic browser fallback.
   const pace = Math.min(3, Math.max(0.3, Number(process.env.SARVAM_PACE) || 0.95));
-  try {
-    const res = await fetch("https://api.sarvam.ai/text-to-speech", {
-      method: "POST",
-      headers: { "api-subscription-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({ text, target_language_code: lang, speaker, model: "bulbul:v3", enable_preprocessing: true, pace }),
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return jsonError("TTS failed", 502, await res.text());
-    const data = (await res.json()) as { audios?: string[] };
-    const b64 = data.audios?.[0];
-    if (!b64) return jsonError("No audio returned", 502);
-    return new NextResponse(Buffer.from(b64, "base64"), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-VOX-Speaker": speaker } });
-  } catch (e) {
-    return jsonError("TTS error", 502, e);
+  const pool = speakerPool();
+  // Try the primary voice; on a failure, fall back to the next voice before giving
+  // up. Normally only the first (rohan) runs, so it stays one call per reply.
+  let lastDetail: unknown = "no speaker configured";
+  for (const speaker of pool) {
+    try {
+      const res = await fetch("https://api.sarvam.ai/text-to-speech", {
+        method: "POST",
+        headers: { "api-subscription-key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({ text, target_language_code: lang, speaker, model: "bulbul:v3", enable_preprocessing: true, pace }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        lastDetail = await res.text();
+        continue; // try the next voice
+      }
+      const data = (await res.json()) as { audios?: string[] };
+      const b64 = data.audios?.[0];
+      if (!b64) {
+        lastDetail = "no audio returned";
+        continue;
+      }
+      return new NextResponse(Buffer.from(b64, "base64"), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-VOX-Speaker": speaker } });
+    } catch (e) {
+      lastDetail = e; // network/timeout → try the next voice
+    }
   }
+  return jsonError("TTS failed", 502, lastDetail);
 }
