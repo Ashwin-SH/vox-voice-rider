@@ -66,10 +66,12 @@ function pointTowards(a: GeoPoint, b: GeoPoint, meters: number): GeoPoint {
 
 export function useRideSim(opts: {
   activeOrder: Order | null; // the accepted ride in flight (null when none)
+  kind: "ride" | "food"; // which scenario pool to offer (per the active platform skin)
   onOffer: (o: Order) => void; // chime + spoken read-out of a new request
   onArrive: (where: "pickup" | "drop", o: Order) => void; // spoken arrival cue
+  onExpire: () => void; // a request timed out
 }): RideSim {
-  const { activeOrder, onOffer, onArrive } = opts;
+  const { activeOrder, kind, onOffer, onArrive, onExpire } = opts;
 
   const [online, setOnline] = useState(false);
   const [offer, setOffer] = useState<Order | null>(null);
@@ -94,6 +96,10 @@ export function useRideSim(opts: {
   onOfferRef.current = onOffer;
   const onArriveRef = useRef(onArrive);
   onArriveRef.current = onArrive;
+  const onExpireRef = useRef(onExpire);
+  onExpireRef.current = onExpire;
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
   const speedRef = useRef(speedMult);
   speedRef.current = speedMult;
   const movingRef = useRef(false);
@@ -129,7 +135,7 @@ export function useRideSim(opts: {
         if (!onlineRef.current || activeRef.current) return; // went offline / busy
         let list: Order[] = [];
         try {
-          const r = await fetch("/api/orders?status=AVAILABLE", { cache: "no-store" });
+          const r = await fetch(`/api/orders?status=AVAILABLE&kind=${kindRef.current}`, { cache: "no-store" });
           const d = await r.json();
           list = Array.isArray(d.orders) ? d.orders : [];
         } catch {
@@ -161,12 +167,23 @@ export function useRideSim(opts: {
       setOfferSecsLeft(left);
       if (left <= 0) {
         skipRef.current.add(offer.id);
+        onExpireRef.current();
         setOffer(null);
         presentNextOffer(900);
       }
     }, 250);
     return () => clearInterval(id);
   }, [offer, presentNextOffer]);
+
+  // Platform switched (ride ↔ food) while idle → swap the offer pool and re-present.
+  // No-op on mount (offline) and while a ride is active (switching is blocked then).
+  useEffect(() => {
+    if (!onlineRef.current || activeRef.current) return;
+    skipRef.current.clear();
+    setOffer(null);
+    setOfferSecsLeft(0);
+    presentNextOffer(600);
+  }, [kind, presentNextOffer]);
 
   // React to the active ride's status: start the right leg once per status change.
   const legStartedRef = useRef<string>("");

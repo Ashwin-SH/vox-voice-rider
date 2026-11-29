@@ -65,6 +65,31 @@ function playChime() {
   }
 }
 
+// A soft descending tone when a request times out (distinct from the arrival chime).
+function playExpiry() {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(440, now);
+    o.frequency.exponentialRampToValueAtTime(180, now + 0.3);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    o.connect(g);
+    g.connect(ctx.destination);
+    o.start(now);
+    o.stop(now + 0.35);
+    setTimeout(() => ctx.close().catch(() => {}), 700);
+  } catch {
+    /* ignore */
+  }
+}
+
 interface Props {
   hasGemini: boolean;
   hasSarvam: boolean;
@@ -119,21 +144,28 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     [hasSarvam, speech]
   );
 
+  const plat = PLATFORMS[platform];
   const sim = useRideSim({
     activeOrder,
+    kind: plat.kind,
     onOffer: (o) => {
       playChime();
-      setFeedback(`New request · ${o.pickup_name} → ${o.drop_name}`);
-      announce(`New ride request. Pickup ${o.pickup_name}. Drop ${o.drop_name}. ${o.distance_km} kilometres. You earn ${o.earnings} rupees. Say accept or reject.`);
+      setFeedback(`${plat.requestLabel} · ${o.pickup_name} → ${o.drop_name}`);
+      const verb = plat.kind === "food" ? `Pick up from ${o.pickup_name}. Deliver to ${o.drop_name}.` : `Pickup ${o.pickup_name}. Drop ${o.drop_name}.`;
+      announce(`${plat.requestLabel}. ${verb} ${o.distance_km} kilometres. You earn ${o.earnings} rupees. Say accept or reject.`);
     },
     onArrive: (where, o) => {
       if (where === "pickup") {
-        setFeedback(`Arrived at pickup · ${o.pickup_name}`);
-        announce(`You've reached ${o.pickup_name}. Say pickup done when you have it.`);
+        setFeedback(`Arrived · ${o.pickup_name}`);
+        announce(`You've reached ${o.pickup_name}. Say pickup done when you have ${plat.kind === "food" ? "the order" : "the passenger"}.`);
       } else {
-        setFeedback(`Arrived at drop · ${o.drop_name}`);
-        announce(`You've reached ${o.drop_name}. Say delivered to complete the ride.`);
+        setFeedback(`Arrived · ${o.drop_name}`);
+        announce(`You've reached ${o.drop_name}. Say ${plat.kind === "food" ? "delivered" : "dropped"} to complete.`);
       }
+    },
+    onExpire: () => {
+      playExpiry();
+      setFeedback("Request expired — looking for the next one.");
     },
   });
   const simRef = useRef(sim);
@@ -336,8 +368,9 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const rejectOffer = useCallback(async () => {
     const o = simRef.current.offer;
     if (!o) return;
-    await send("REJECT_ORDER", undefined, { orderId: o.id, source: "manual" });
-    simRef.current.rejectOffer();
+    const res = await send("REJECT_ORDER", undefined, { orderId: o.id, source: "manual" });
+    // Only drop the offer if the engine actually logged the decline (not a net-fail noop).
+    if (res?.validation === "PASSED") simRef.current.rejectOffer();
   }, [send]);
 
   // The shared tail of every voice interaction: interpret the transcript → route it
@@ -462,7 +495,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
           return;
         }
         const res = await send("REJECT_ORDER", undefined, { orderId: s.offer.id, confidence, transcript, language });
-        s.rejectOffer();
+        if (res?.validation === "PASSED") s.rejectOffer(); // keep the offer if the engine didn't log it
         void sp(res?.feedback ?? "Finding your next ride.");
         return;
       }
@@ -554,13 +587,21 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   };
 
   const busy = voice === "processing" || voice === "listening"; // reactive; also blocks taps while the mic is open
-  const plat = PLATFORMS[platform];
+  // Don't switch skins mid-ride (the active ride belongs to one workflow).
+  const switchPlatform = (id: PlatformId) => {
+    if (id === platform) return;
+    if (activeOrder) {
+      setFeedback("Finish or reset the ride before switching platforms.");
+      return;
+    }
+    setPlatform(id);
+  };
   const pickup: GeoPoint | null = activeOrder ? { lat: activeOrder.pickup_lat, lng: activeOrder.pickup_lng } : null;
   const drop: GeoPoint | null = activeOrder ? { lat: activeOrder.drop_lat, lng: activeOrder.drop_lng } : null;
 
   return (
     <main style={{ maxWidth: 480, margin: "0 auto", minHeight: "100dvh", padding: 16, paddingBottom: 72, display: "flex", flexDirection: "column", gap: 12 }}>
-      <PlatformHeader platform={plat} onSwitch={setPlatform} online={sim.online && connected} onTrip={!!activeOrder} />
+      <PlatformHeader platform={plat} onSwitch={switchPlatform} online={sim.online && connected} onTrip={!!activeOrder} />
 
       {/* Rider status bar */}
       <section style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12, padding: "8px 12px" }}>
@@ -634,11 +675,14 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
           onAccept={acceptOffer}
           onReject={() => void rejectOffer()}
           disabled={busy}
+          requestLabel={plat.requestLabel}
+          pickupLabel={plat.pickupLabel}
+          dropLabel={plat.dropLabel}
         />
       ) : activeOrder ? (
         <section style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 14, padding: 16 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-            <span style={{ fontSize: 12, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 1 }}>Active ride · {activeOrder.id}</span>
+            <span style={{ fontSize: 12, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 1 }}>Active {plat.kind === "food" ? "order" : "ride"} · {activeOrder.id}</span>
             <span style={{ fontSize: 12, color: "var(--accent)" }}>{activeOrder.status.replace(/_/g, " ")}</span>
           </div>
           {/* Stepper */}
@@ -646,13 +690,13 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
             {STEPS.map((s, idx) => (
               <div key={s.key} style={{ flex: 1, textAlign: "center" }}>
                 <div style={{ height: 4, borderRadius: 2, background: idx <= curStep ? "var(--accent)" : "var(--border)" }} />
-                <div style={{ fontSize: 9, marginTop: 4, color: idx === curStep ? "var(--accent)" : "var(--muted)" }}>{s.label}</div>
+                <div style={{ fontSize: 9, marginTop: 4, color: idx === curStep ? "var(--accent)" : "var(--muted)" }}>{plat.steps[idx]}</div>
               </div>
             ))}
           </div>
           <div style={{ display: "flex", gap: 12 }}>
             <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 11, color: "var(--muted)" }}>Drop</div>
+              <div style={{ fontSize: 11, color: "var(--muted)" }}>{plat.dropLabel}</div>
               <div style={{ fontSize: 15, fontWeight: 700 }}>{activeOrder.drop_name}</div>
             </div>
             <div>
@@ -680,10 +724,10 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
             </div>
           </div>
           <div style={{ display: "flex", gap: 4 }} aria-label="Ride progress — complete">
-            {STEPS.map((s) => (
+            {STEPS.map((s, idx) => (
               <div key={s.key} style={{ flex: 1, textAlign: "center" }}>
                 <div style={{ height: 4, borderRadius: 2, background: "var(--accent)" }} />
-                <div style={{ fontSize: 9, marginTop: 4, color: s.key === "PAID" ? "var(--accent)" : "var(--muted)" }}>{s.label}</div>
+                <div style={{ fontSize: 9, marginTop: 4, color: s.key === "PAID" ? "var(--accent)" : "var(--muted)" }}>{plat.steps[idx]}</div>
               </div>
             ))}
           </div>

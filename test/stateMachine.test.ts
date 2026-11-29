@@ -7,7 +7,7 @@ import type { IntentInput } from "../lib/intents";
 // Golden-path order: Indiranagar → Domlur. Drop at (12.9609, 77.6387).
 function order(status: OrderStatus): Order {
   return {
-    id: "ord_1001", rider_id: null, status,
+    id: "ord_1001", rider_id: null, status, kind: "ride",
     pickup_name: "Indiranagar", pickup_lat: 12.9719, pickup_lng: 77.6412,
     drop_name: "Domlur", drop_lat: 12.9609, drop_lng: 77.6387,
     distance_km: 1.3, earnings: 62, cod_amount: 320, customer_name: "Priya",
