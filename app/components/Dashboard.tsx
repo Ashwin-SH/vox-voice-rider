@@ -124,6 +124,9 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const voiceLangRef = useRef(voiceLang);
   voiceLangRef.current = voiceLang;
   const replyLangRef = useRef("en-IN");
+  const voiceRef = useRef<VoiceState>(voice);
+  voiceRef.current = voice;
+  const announceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const traceId = useRef(0);
 
   // The in-flight ride (an AVAILABLE order is an offer, owned by the sim; a PAID
@@ -134,10 +137,21 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     setTrace((t) => [...t, { ...e, id: traceId.current++, at: Date.now() }].slice(-60));
   }, []);
 
-  // Speak a system line (offer read-out, arrival cue) in the rider's language.
+  // Speak a system line (offer read-out, arrival cue) in the rider's language. While
+  // it plays we mark VOX "speaking" (only if it was idle) so the wake word pauses and
+  // doesn't mis-hear VOX's own voice as a command — which otherwise produced a stray
+  // "I didn't catch that" on top of the announcement. Auto-clears after an estimate.
   const announce = useCallback(
     (text: string) => {
       if (!text) return;
+      if (voiceRef.current === "idle") {
+        setVoice("speaking");
+        if (announceTimer.current) clearTimeout(announceTimer.current);
+        announceTimer.current = setTimeout(
+          () => setVoice((v) => (v === "speaking" ? "idle" : v)),
+          Math.min(12000, 1400 + text.length * 55)
+        );
+      }
       if (hasSarvam) void speech.speakSarvam(text, replyLangRef.current);
       else speech.speak(text, voiceLangRef.current);
     },
@@ -232,6 +246,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   useEffect(() => () => {
     if (resetTimer.current) clearTimeout(resetTimer.current);
     if (paidTimer.current) clearTimeout(paidTimer.current);
+    if (announceTimer.current) clearTimeout(announceTimer.current);
   }, []);
 
   // A hazard report is transient; an emergency stays until the rider dismisses it.
@@ -525,6 +540,8 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       return;
     }
     voiceActiveRef.current = true;
+    speech.stopSpeaking(); // cut any in-progress announcement so it doesn't overlap
+    if (announceTimer.current) clearTimeout(announceTimer.current);
     try {
       // Simulated STT failure (dev): the capture "fails" — recover via retry/manual.
       if (sttFailRef.current) {

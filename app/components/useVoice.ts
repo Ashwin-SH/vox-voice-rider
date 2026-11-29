@@ -22,6 +22,7 @@ function extForType(type: string): string {
 export function useVoice() {
   const recogRef = useRef<SpeechRecognition | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null); // the currently-playing Sarvam audio
   // Chrome populates the voice list asynchronously (getVoices() is [] on a fresh
   // page and fills on 'voiceschanged'). Cache it so even the FIRST spoken line can
   // use a good voice instead of the robotic default.
@@ -85,11 +86,31 @@ export function useVoice() {
     }
   }, []);
 
+  // Cut off whatever VOX is currently saying (browser synthesis AND Sarvam audio),
+  // so only one voice is ever heard at a time — the latest utterance wins.
+  const stopSpeaking = useCallback(() => {
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      /* ignore */
+    }
+    const a = audioRef.current;
+    if (a) {
+      try {
+        a.pause();
+        a.src = "";
+      } catch {
+        /* ignore */
+      }
+      audioRef.current = null;
+    }
+  }, []);
+
   const speak = useCallback((text: string, lang: string) => {
     try {
       const synth = window.speechSynthesis;
       if (!synth || !text) return;
-      synth.cancel();
+      stopSpeaking();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = lang;
       // Prefer a higher-quality voice for this language when the browser has one
@@ -108,7 +129,7 @@ export function useVoice() {
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [stopSpeaking]);
 
   // --- Sarvam path (used when the server has SARVAM_API_KEY) ---------------
   // Record the mic → /api/stt (Sarvam Saarika). Auto-stops after `maxMs`;
@@ -207,6 +228,7 @@ export function useVoice() {
   const speakSarvam = useCallback(
     async (text: string, lang: string) => {
       if (!text) return;
+      stopSpeaking(); // cut any previous reply/announcement first — one voice at a time
       let url: string | null = null;
       try {
         const res = await fetch("/api/tts", {
@@ -220,19 +242,24 @@ export function useVoice() {
         url = URL.createObjectURL(blob);
         const u = url;
         const audio = new Audio(u);
-        audio.onended = () => URL.revokeObjectURL(u);
-        audio.onerror = () => URL.revokeObjectURL(u);
+        audioRef.current = audio;
+        const cleanup = () => {
+          URL.revokeObjectURL(u);
+          if (audioRef.current === audio) audioRef.current = null;
+        };
+        audio.onended = cleanup;
+        audio.onerror = cleanup;
         await audio.play();
       } catch {
         if (url) URL.revokeObjectURL(url);
         speak(text, lang); // browser synthesis fallback
       }
     },
-    [speak]
+    [speak, stopSpeaking]
   );
 
   return useMemo(
-    () => ({ isSupported, listen, stop, speak, listenSarvam, stopRecording, speakSarvam }),
-    [isSupported, listen, stop, speak, listenSarvam, stopRecording, speakSarvam]
+    () => ({ isSupported, listen, stop, speak, stopSpeaking, listenSarvam, stopRecording, speakSarvam }),
+    [isSupported, listen, stop, speak, stopSpeaking, listenSarvam, stopRecording, speakSarvam]
   );
 }
