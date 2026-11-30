@@ -23,8 +23,15 @@ export function isDbConfigured(): boolean {
 
 function getPool(): Pool {
   if (!pool) {
+    const connectionString = process.env.DATABASE_URL;
+    // Managed Postgres (Neon / Supabase / Vercel Postgres — used for a cloud deploy)
+    // requires TLS; the bundled docker Postgres (host "db") does not. Enable SSL only
+    // for a REMOTE host, so BOTH `docker compose up` locally AND a cloud deploy work
+    // from the same code with no config change.
+    const isLocalDb = !connectionString || /@(db|localhost|127\.0\.0\.1)[:/]/.test(connectionString);
     pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
+      connectionString,
+      ssl: isLocalDb ? undefined : { rejectUnauthorized: false },
       // Keep failures fast so an API route degrades quickly instead of hanging.
       connectionTimeoutMillis: 4000,
       max: 5,

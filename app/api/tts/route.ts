@@ -3,6 +3,9 @@ import { jsonError } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Translate (≤8s) + synthesize (≤10s) can exceed a serverless platform's 10s
+// default. Ignored locally / in Docker; used by Vercel et al.
+export const maxDuration = 30;
 
 // VOX has ONE consistent voice (rohan), with the rest as fallbacks: if a reply fails
 // to synthesize (bad response / timeout) we try the next voice before giving up and

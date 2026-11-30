@@ -131,6 +131,21 @@ curl -X POST localhost:3000/api/orders/reset      # restore the deterministic de
 # POST /api/intent     {intent,orderId,riderLat,riderLng,...} → engine Decision
 ```
 
+## Optional: live hosted demo (Vercel)
+
+The judged path is `docker compose up` above. For a bonus **live link**, deploy to Vercel:
+
+1. **Import the repo** on Vercel (framework auto-detects as Next.js; defaults are fine).
+2. **Storage → create a Neon Postgres** and attach it — this sets `DATABASE_URL`
+   (use Neon's default *pooled* string). The schema auto-creates on first request.
+3. **Environment variables → add `SARVAM_API_KEY`** (recommended for a public link):
+   with it, speech-to-text runs server-side, so **voice works in every browser and on
+   mobile** — not just Chrome/Edge. `GEMINI_API_KEY` is optional.
+4. **Deploy.** HTTPS is automatic (the microphone needs HTTPS off localhost).
+
+The same code runs locally (docker Postgres, no TLS) and on Vercel (managed Postgres,
+TLS) with no changes — SSL and function time-limits adapt automatically.
+
 ## Stack
 
 - **Next.js 16** (App Router) — UI + server API routes (keeps any key server-side)
