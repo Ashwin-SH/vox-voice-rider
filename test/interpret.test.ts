@@ -8,6 +8,12 @@ test("maps multilingual accept phrases → ACCEPT_ORDER", () => {
   assert.equal(interpret("howdu swikarishu").intent, "ACCEPT_ORDER");
 });
 
+test("common STT mishears of 'accept' still map → ACCEPT_ORDER", () => {
+  assert.equal(interpret("except").intent, "ACCEPT_ORDER");   // the reported mishear
+  assert.equal(interpret("excerpt").intent, "ACCEPT_ORDER");
+  assert.equal(interpret("I accept this one").intent, "ACCEPT_ORDER");
+});
+
 test("maps delivered phrases → MARK_DELIVERED", () => {
   assert.equal(interpret("delivered").intent, "MARK_DELIVERED");
   assert.equal(interpret("pahuncha diya").intent, "MARK_DELIVERED");
