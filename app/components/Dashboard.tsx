@@ -616,7 +616,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       }
 
       // Everything else runs against the active ride through the engine.
-      const kind = intent === "MARK_DELIVERED" ? "geo" : intent === "RECORD_CASH" ? "cash" : undefined;
+      const kind = intent === "MARK_DELIVERED" || intent === "MARK_PICKED_UP" ? "geo" : intent === "RECORD_CASH" ? "cash" : undefined;
       const opts: { amount?: number; confidence?: number; transcript?: string; orderId?: string; language?: string } = {
         confidence, transcript, orderId: activeOrder?.id, language,
       };
@@ -659,7 +659,12 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       try {
         wakeStopRef.current();
         setVoice("listening");
-        heard = hasSarvam ? await speech.listenSarvam() : await speech.listen(voiceLang);
+        // Keyless STT is the BROWSER recogniser: asked to listen in hi-IN/kn-IN it
+        // returns native script, which the romanized rule interpreter can't match.
+        // So keyless always listens in en-IN — the browser then writes Hinglish in
+        // Latin ("order le lo", "haan"), which the rules understand. With a Sarvam
+        // key the model understands any script, so the picked language is used.
+        heard = hasSarvam ? await speech.listenSarvam() : await speech.listen("en-IN");
       } catch {
         setFeedback("Didn't hear anything — tap VOX and speak.");
         setVoice("idle");
@@ -713,7 +718,9 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   // during a tap capture and whenever VOX is talking (half-duplex), so it never
   // transcribes VOX's own voice. Falls back to tap-to-talk if unsupported/denied.
   const liveActive = handsFree && sttSupported && sim.online && (voice === "idle" || voice === "confirm") && !speaking;
-  useLiveListen(liveActive, voiceLang, handleAmbient, wakeStopRef, setLiveStatus);
+  // Keyless hands-free listens in en-IN (romanized/Hinglish the rules understand);
+  // with a Sarvam key the model handles any script, so the picked language is used.
+  useLiveListen(liveActive, hasSarvam ? voiceLang : "en-IN", handleAmbient, wakeStopRef, setLiveStatus);
   // Clear stale status when hands-free is turned off.
   useEffect(() => { if (!handsFree) setLiveStatus(null); }, [handsFree]);
 
