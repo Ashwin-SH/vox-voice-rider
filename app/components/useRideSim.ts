@@ -13,7 +13,7 @@ import { distanceMeters } from "@/lib/geo";
 // Rider's home base (Jayanagar, Bengaluru) — where a pickup leg starts from.
 const HOME: GeoPoint = { lat: 12.9308, lng: 77.5838 };
 
-const OFFER_SECONDS = 22; // how long a request stays on offer
+const OFFER_SECONDS = 30; // how long a request stays on offer (room to hear the read-out + reply)
 const TICK_MS = 200; // movement update cadence
 const SIM_MPS = 30; // demo marker speed (fast, so legs take seconds)
 const REAL_MPS = 5.5; // ~20 km/h, used only for a believable ETA in minutes

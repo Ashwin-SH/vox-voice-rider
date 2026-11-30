@@ -30,20 +30,24 @@ export default function VoxBubble({
   feedback,
   disabled,
   speaking,
+  handsFree,
 }: {
   state: VoiceState;
   onPress?: () => void;
   feedback?: string;
   disabled?: boolean;
   speaking?: boolean;
+  handsFree?: boolean; // always-on listening is armed → show "just speak", not "tap"
 }) {
   const s = STATES[state];
   const active = s.ring || speaking;
+  // When hands-free is armed, idle means "I'm already listening" — not "tap me".
+  const label = state === "idle" && handsFree ? "Listening — just speak" : s.label;
   return (
     <div style={{ position: "fixed", right: 16, bottom: 18, zIndex: 60, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10, maxWidth: "calc(100vw - 32px)" }}>
       {feedback ? (
         <div style={{ maxWidth: 280, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 16, padding: "10px 14px", boxShadow: "var(--shadow)", animation: "voxrise 160ms ease" }}>
-          <div style={{ fontSize: 10, fontWeight: 800, color: s.color, textTransform: "uppercase", letterSpacing: 0.6 }}>{s.label}</div>
+          <div style={{ fontSize: 10, fontWeight: 800, color: s.color, textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</div>
           <div style={{ fontSize: 14, color: "var(--text)", marginTop: 2, lineHeight: 1.35 }}>{feedback}</div>
         </div>
       ) : null}
@@ -51,7 +55,7 @@ export default function VoxBubble({
       <button
         onClick={onPress}
         disabled={disabled}
-        aria-label={`VOX voice control — ${s.label}`}
+        aria-label={`VOX voice control — ${label}`}
         style={{
           position: "relative", width: 66, height: 66, borderRadius: "50%", border: "none",
           background: "var(--surface)", boxShadow: "var(--shadow)", cursor: disabled ? "default" : "pointer",

@@ -11,7 +11,7 @@ import RideMap from "./RideMap";
 import RequestCard from "./RequestCard";
 import DevPanel from "./DevPanel";
 import { useVoice } from "./useVoice";
-import { useWakeWord } from "./useWakeWord";
+import { useLiveListen } from "./useLiveListen";
 import { useRideSim } from "./useRideSim";
 import { PLATFORMS, PLATFORM_IDS, type PlatformId } from "./platforms";
 
@@ -113,10 +113,10 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const sttFailRef = useRef(false);
   const netFailRef = useRef(false);
   const [platform, setPlatform] = useState<PlatformId>("rapido");
-  const [wakeOn, setWakeOn] = useState(false);
-  const [wakeSupported, setWakeSupported] = useState(false);
+  const [handsFree, setHandsFree] = useState(true); // always-on listening while online (no tap, no wake word)
+  const [sttSupported, setSttSupported] = useState(false); // browser SpeechRecognition available
   const [langPicked, setLangPicked] = useState(true); // true on SSR → modal shown after mount only
-  const [wakeStatus, setWakeStatus] = useState<"listening" | "error" | "stopped" | null>(null); // real wake-word state
+  const [liveStatus, setLiveStatus] = useState<"listening" | "error" | "stopped" | null>(null); // real hands-free mic state
 
   const speech = useVoice();
   const busyRef = useRef(false);
@@ -130,7 +130,8 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const langLockedRef = useRef(false); // true when the rider explicitly picked a language (vs. skip/auto)
   const voiceRef = useRef<VoiceState>(voice);
   voiceRef.current = voice;
-  const [speaking, setSpeaking] = useState(false); // true while VOX is talking (any line) — pauses the wake word
+  const [speaking, setSpeaking] = useState(false); // true while VOX is talking (any line) — pauses listening
+  const speakingRef = useRef(false); // SYNCHRONOUS mirror of `speaking` — the hard half-duplex guard (React state is too slow)
   const speakSeq = useRef(0); // tags each utterance so a cut earlier one can't clear a later one's state
   const speakSafety = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convoRef = useRef<{ role: string; text: string }[]>([]); // short conversation memory, sent to the model for context
@@ -159,13 +160,18 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       convoRef.current = [...convoRef.current, { role: "vox", text: text.slice(0, 140) }].slice(-10);
       const l = lang ?? replyLangRef.current;
       const seq = ++speakSeq.current;
+      speakingRef.current = true; // synchronous: true BEFORE any audio can reach the mic
       setSpeaking(true);
+      wakeStopRef.current(); // release the mic in this same tick — the recogniser must never hear VOX itself
       if (speakSafety.current) clearTimeout(speakSafety.current);
-      speakSafety.current = setTimeout(() => { if (speakSeq.current === seq) setSpeaking(false); }, 15000);
+      speakSafety.current = setTimeout(() => { if (speakSeq.current === seq) { speakingRef.current = false; setSpeaking(false); } }, 15000);
       const done = () => {
         if (speakSeq.current !== seq) return; // a newer utterance now owns the flag
         if (speakSafety.current) clearTimeout(speakSafety.current);
-        setSpeaking(false);
+        speakingRef.current = false;
+        // Brief cooldown before the mic re-arms, so VOX's own tail/echo through the
+        // speakers isn't captured as the rider's next command.
+        setTimeout(() => { if (speakSeq.current === seq) setSpeaking(false); }, 450);
       };
       const p = hasSarvam ? speech.speakSarvam(text, l) : speech.speak(text, voiceLangRef.current);
       void p.then(done);
@@ -221,7 +227,12 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     } catch {
       /* ignore */
     }
-    setWakeSupported("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
+    setSttSupported("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
+    try {
+      if (localStorage.getItem("vox.handsFree") === "0") setHandsFree(false);
+    } catch {
+      /* ignore */
+    }
     try {
       const savedLang = localStorage.getItem("vox.lang");
       if (savedLang) {
@@ -235,6 +246,15 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       /* ignore */
     }
   }, []);
+
+  // Persist the hands-free preference across reloads.
+  useEffect(() => {
+    try {
+      localStorage.setItem("vox.handsFree", handsFree ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [handsFree]);
 
   const handlePickLang = useCallback((lang: string, locked: boolean) => {
     setVoiceLang(lang);
@@ -445,7 +465,8 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   // (client answer, offer accept/reject, or the engine) → speak back. Factored out
   // so BOTH real speech and an injected test utterance go through the exact same path.
   const processUtterance = useCallback(
-    async (transcript: string, confidence: number, language: string | undefined) => {
+    async (transcript: string, confidence: number, language: string | undefined, meta?: { ambient?: boolean }) => {
+      const ambient = meta?.ambient ?? false; // hands-free capture: stay silent on non-commands (never nag ambient speech)
       // If the rider explicitly picked a language, ALWAYS reply in it (never let a
       // per-utterance auto-detect override their choice). Only when they skipped the
       // modal (auto mode) do we follow the detected language.
@@ -454,10 +475,8 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       const sp = (t: string) => say(t, replyLang); // holds the speaking flag until the reply actually ends
 
       if (!transcript.trim()) {
-        // Empty capture = silence, or a wake-word false trigger (the rider did
-        // nothing). Go quiet — don't SPEAK a nag, which would collide with the next
-        // ride's read-out. Visual hint only; tapping VOX tries again.
-        setFeedback("Didn't catch that — tap VOX to try again.");
+        // Empty capture = silence / false trigger. Go quiet — never SPEAK a nag.
+        if (!ambient) setFeedback("Didn't catch that — tap VOX to try again.");
         setVoice("idle");
         return;
       }
@@ -474,6 +493,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
         r = await resp.json();
         convoRef.current = [...convoRef.current, { role: "rider", text: transcript.slice(0, 140) }].slice(-10);
       } catch {
+        if (ambient) { setVoice("idle"); return; } // ambient: fail quietly, keep listening
         setFeedback("Couldn't understand — try again.");
         void sp("Say that again, please.");
         flash("blocked", 1600);
@@ -493,7 +513,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
           return;
         }
         setFeedback("Please say yes or no to confirm.");
-        void sp("Please say yes or no to confirm.");
+        if (!ambient) void sp("Please say yes or no to confirm."); // ambient: don't nag; stay open for yes/no
         setVoice("confirm");
         return;
       }
@@ -501,6 +521,10 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       // Low confidence or genuinely unclear → ask again, never act. Logged to the
       // trace as a real NOOP/CLARIFY decision (this is the misheard-recovery proof).
       if (!r.intent || r.intent === "UNKNOWN" || confidence < CONFIDENCE_FLOOR) {
+        // Hands-free hears everything — a rider talking to a customer, a horn, the
+        // radio. When it isn't a command, stay silent and keep listening; don't nag
+        // or flood the trace with noise. (A deliberate tap still gets a clarify.)
+        if (ambient) { setVoice("idle"); return; }
         const intent = (r.intent as IntentType) || "UNKNOWN";
         pushTrace({
           source: "voice", transcript, intent, language, confidence,
@@ -601,6 +625,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     voiceActiveRef.current = true;
     speech.stopSpeaking(); // cut any in-progress announcement so it doesn't overlap
     speakSeq.current++; // invalidate any pending clear from the line we just cut
+    speakingRef.current = false;
     setSpeaking(false);
     if (speakSafety.current) clearTimeout(speakSafety.current);
     try {
@@ -629,6 +654,28 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     }
   }, [voice, hasSarvam, speech, voiceLang, processUtterance, say]);
 
+  // Hands-free: a final utterance from the always-on recogniser. We already have the
+  // text (no mic to open, no record window), so route it straight through the shared
+  // pipeline, marked ambient so non-commands stay silent. Guarded so it never races a
+  // tap capture, and it barges in over any reply VOX is mid-way through speaking.
+  const handleAmbient = useCallback(
+    (transcript: string, confidence: number, language: string | undefined) => {
+      // HARD half-duplex guard: if VOX is speaking, this capture is VOX's own voice
+      // leaking into the mic — drop it, never act on it. The recogniser is also torn
+      // down while speaking; this is the belt-and-braces that makes self-capture
+      // impossible even if a stale final slips through.
+      if (speakingRef.current) return;
+      if (busyRef.current || voiceActiveRef.current || voiceRef.current === "processing" || voiceRef.current === "listening") return;
+      voiceActiveRef.current = true;
+      speakSeq.current++;
+      wakeStopRef.current(); // release the recogniser before we speak the reply
+      void processUtterance(transcript, confidence, language, { ambient: true }).finally(() => {
+        voiceActiveRef.current = false;
+      });
+    },
+    [processUtterance]
+  );
+
   // Inject a realistic noisy/ambiguous utterance through the SAME pipeline (dev) —
   // so misheard-recovery is demoable on demand, not left to chance.
   const simulateNoisy = useCallback(() => {
@@ -645,9 +692,13 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const toggleSimStt = useCallback(() => setSimStt((v) => { const n = !v; sttFailRef.current = n; return n; }), []);
   const toggleSimNet = useCallback(() => setSimNet((v) => { const n = !v; netFailRef.current = n; return n; }), []);
 
-  useWakeWord(wakeOn && wakeSupported && voice === "idle" && !speaking, handleVoice, wakeStopRef, setWakeStatus);
-  // Clear stale status when the wake word is turned off.
-  useEffect(() => { if (!wakeOn) setWakeStatus(null); }, [wakeOn]);
+  // Always-on hands-free listening while online: the rider just speaks. Torn down
+  // during a tap capture and whenever VOX is talking (half-duplex), so it never
+  // transcribes VOX's own voice. Falls back to tap-to-talk if unsupported/denied.
+  const liveActive = handsFree && sttSupported && sim.online && (voice === "idle" || voice === "confirm") && !speaking;
+  useLiveListen(liveActive, voiceLang, handleAmbient, wakeStopRef, setLiveStatus);
+  // Clear stale status when hands-free is turned off.
+  useEffect(() => { if (!handsFree) setLiveStatus(null); }, [handsFree]);
 
   const curStep = stepIndex(activeOrder?.status ?? null);
 
@@ -666,7 +717,6 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   };
 
   const busy = voice === "processing" || voice === "listening"; // reactive; also blocks taps while the mic is open
-  const wakeActive = wakeOn && wakeSupported && voice === "idle" && !speaking; // real wake-listening state
   // Don't switch skins mid-ride (the active ride belongs to one workflow).
   const switchPlatform = (id: PlatformId) => {
     if (id === platform) return;
@@ -709,6 +759,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
               // Going offline: silence VOX immediately (cut any read-out/reply in flight).
               speech.stopSpeaking();
               speakSeq.current++;
+              speakingRef.current = false;
               setSpeaking(false);
               if (speakSafety.current) clearTimeout(speakSafety.current);
               sim.goOffline();
@@ -755,7 +806,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
         )}
 
         {sim.phase === "OFFER" && sim.offer ? (
-          <RequestCard offer={sim.offer} secsLeft={sim.offerSecsLeft} total={22} onAccept={acceptOffer} onReject={() => void rejectOffer()} disabled={busy} requestLabel={plat.requestLabel} pickupLabel={plat.pickupLabel} dropLabel={plat.dropLabel} />
+          <RequestCard offer={sim.offer} secsLeft={sim.offerSecsLeft} total={30} onAccept={acceptOffer} onReject={() => void rejectOffer()} disabled={busy} requestLabel={plat.requestLabel} pickupLabel={plat.pickupLabel} dropLabel={plat.dropLabel} />
         ) : activeOrder ? (
           <section style={{ background: "var(--surface)", borderRadius: 16, padding: 16, boxShadow: "var(--shadow)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
@@ -845,19 +896,21 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       )}
 
       {/* The embedded VOX button */}
-      <VoxBubble state={voice} onPress={handleVoice} feedback={feedback} speaking={speaking} disabled={voice === "processing"} />
+      <VoxBubble state={voice} onPress={handleVoice} feedback={feedback} speaking={speaking} disabled={voice === "processing"} handsFree={liveActive} />
 
       {/* Tucked bottom-left: Hey VOX + SOS */}
       <div style={{ position: "fixed", left: 12, bottom: 18, zIndex: 50, display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
-        {wakeSupported && (() => {
-          const unavailable = wakeOn && (wakeStatus === "error" || wakeStatus === "stopped");
-          const dot = !wakeOn ? "var(--border)" : unavailable ? "var(--danger)" : wakeActive && wakeStatus === "listening" ? "#15a34a" : "var(--warn)";
+        {sttSupported && (() => {
+          const unavailable = handsFree && sim.online && (liveStatus === "error" || liveStatus === "stopped");
+          const live = liveActive && liveStatus === "listening";
+          const dot = !handsFree ? "var(--border)" : unavailable ? "var(--danger)" : live ? "#15a34a" : "var(--warn)";
+          const label = !handsFree ? "Hands-free off" : unavailable ? "Mic blocked — tap to talk" : live ? "Listening…" : sim.online ? "Starting…" : "Hands-free on";
           return (
-            <button onClick={() => setWakeOn((v) => !v)} aria-pressed={wakeOn}
-              title={unavailable ? "Hey VOX can't reach the browser speech service here — use tap-to-talk" : "Hands-free wake word (best-effort)"}
-              style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", borderRadius: 999, border: "1px solid var(--border)", background: "var(--surface)", boxShadow: "var(--shadow)", cursor: "pointer", fontSize: 12, fontWeight: 700, color: unavailable ? "var(--danger)" : wakeOn ? "#15a34a" : "var(--muted)" }}>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: dot }} />
-              {unavailable ? "Hey VOX ✕" : "Hey VOX"}
+            <button onClick={() => setHandsFree((v) => !v)} aria-pressed={handsFree}
+              title={unavailable ? "The browser speech service is unreachable here — tap the mic button to talk" : "Always-on listening while you're online — just speak, no tapping"}
+              style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", borderRadius: 999, border: "1px solid var(--border)", background: "var(--surface)", boxShadow: "var(--shadow)", cursor: "pointer", fontSize: 12, fontWeight: 700, color: unavailable ? "var(--danger)" : handsFree ? "#15a34a" : "var(--muted)" }}>
+              <span style={{ width: 8, height: 8, borderRadius: "50%", background: dot, animation: live ? "voxblink 1.2s ease-in-out infinite" : "none" }} />
+              🎙️ {label}
             </button>
           );
         })()}
