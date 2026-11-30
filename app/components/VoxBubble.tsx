@@ -1,12 +1,14 @@
 "use client";
 
-import type { VoiceState } from "./VoxButton";
+// VoiceState lives here now — VoxBubble is the only surface that renders it, and the
+// old VoxButton component was removed.
+export type VoiceState = "idle" | "listening" | "processing" | "speaking" | "blocked" | "confirm";
 
 // The embedded VOX control: a small floating mic button (like a chat FAB) that sits
 // over the host app, with a compact response card that pops above it. This is the
 // "VOX lives on top of your rider app" surface.
 const STATES: Record<VoiceState, { label: string; color: string; ring: boolean }> = {
-  idle:       { label: "Tap or say “Hey VOX”", color: "var(--accent)", ring: false },
+  idle:       { label: "Tap to speak",        color: "var(--accent)", ring: false },
   listening:  { label: "Listening…",        color: "#2563eb",       ring: true },
   processing: { label: "Thinking…",          color: "#e67700",       ring: true },
   speaking:   { label: "VOX",                 color: "#15a34a",       ring: true },

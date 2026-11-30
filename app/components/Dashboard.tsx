@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Order, OrderStatus, GeoPoint } from "@/lib/types";
 import { CONFIDENCE_FLOOR, CLIENT_INTENTS, type Decision, type IntentType } from "@/lib/intents";
-import { type VoiceState } from "./VoxButton";
+import { type VoiceState } from "./VoxBubble";
 import VoxBubble from "./VoxBubble";
 import LanguageModal from "./LanguageModal";
 import DecisionPanel, { type Metrics, type TraceEntry } from "./DecisionPanel";
@@ -97,6 +97,19 @@ interface Props {
   voiceProvider: string;
 }
 
+// A terse, standalone affirmation. Gates the hands-free cash confirm so only a
+// deliberate "yes" records money — not a yes-like word inside a sentence the rider
+// says to the customer ("haan theek hai", 3 words → rejected). A tap always counts.
+const YES_TOKENS = new Set([
+  "yes", "yeah", "yep", "yup", "ya", "haan", "ha", "han", "haa",
+  "ok", "okay", "okey", "sari", "sahi", "theek", "thik", "correct", "right",
+  "confirm", "done", "howdu", "hudu", "aytu", "aythu", "ho", "gaya", "hogaya",
+]);
+function isTerseYes(t: string): boolean {
+  const w = t.toLowerCase().replace(/[^\p{L}\s]/gu, "").trim().split(/\s+/).filter(Boolean);
+  return w.length > 0 && w.length <= 2 && w.every((x) => YES_TOKENS.has(x));
+}
+
 export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props) {
   const [order, setOrder] = useState<Order | null>(null);
   const [voice, setVoice] = useState<VoiceState>("idle");
@@ -168,10 +181,12 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       const done = () => {
         if (speakSeq.current !== seq) return; // a newer utterance now owns the flag
         if (speakSafety.current) clearTimeout(speakSafety.current);
-        speakingRef.current = false;
         // Brief cooldown before the mic re-arms, so VOX's own tail/echo through the
-        // speakers isn't captured as the rider's next command.
-        setTimeout(() => { if (speakSeq.current === seq) setSpeaking(false); }, 450);
+        // speakers isn't captured as the rider's next command. Keep the SYNCHRONOUS
+        // guard (speakingRef) armed through that whole window — clear it together with
+        // the `speaking` state, not early, or handleAmbient is unguarded for exactly
+        // the cooldown it exists to cover.
+        setTimeout(() => { if (speakSeq.current === seq) { speakingRef.current = false; setSpeaking(false); } }, 450);
       };
       const p = hasSarvam ? speech.speakSarvam(text, l) : speech.speak(text, voiceLangRef.current);
       void p.then(done);
@@ -484,14 +499,19 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       setFeedback(`“${transcript}”`);
 
       let r: { intent?: string; amount?: number; isYes?: boolean; isNo?: boolean };
+      // Record the rider's line in order BEFORE the model round-trip: a VOX line that
+      // fires during the ~1.5s call would otherwise land in history ahead of the
+      // utterance that preceded it. Send the pre-push snapshot so the current line
+      // isn't also duplicated into its own history.
+      const history = convoRef.current.slice(-6);
+      convoRef.current = [...convoRef.current, { role: "rider", text: transcript.slice(0, 140) }].slice(-10);
       try {
         const resp = await fetch("/api/interpret", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ transcript, awaitingConfirm: !!pendingConfirm, status: activeOrder?.status, history: convoRef.current.slice(-6) }),
+          body: JSON.stringify({ transcript, awaitingConfirm: !!pendingConfirm, status: activeOrder?.status, history }),
         });
         r = await resp.json();
-        convoRef.current = [...convoRef.current, { role: "rider", text: transcript.slice(0, 140) }].slice(-10);
       } catch {
         if (ambient) { setVoice("idle"); return; } // ambient: fail quietly, keep listening
         setFeedback("Couldn't understand — try again.");
@@ -508,6 +528,10 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
           return;
         }
         if (r.isYes) {
+          // Hands-free, the mic stays open through the read-back. Only a DELIBERATE,
+          // standalone "yes" records the cash — never a yes-like word buried in what
+          // the rider says to the customer ("haan theek hai"). A tap always counts.
+          if (ambient && !isTerseYes(transcript)) { setVoice("confirm"); return; }
           const res = await confirmCash();
           void sp(res?.feedback ?? "Recorded.");
           return;

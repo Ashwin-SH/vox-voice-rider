@@ -24,7 +24,11 @@ interface Body {
 // (state-sensitive actions, free/contextual phrasing) still goes to the model.
 const FAST_INTENTS = new Set<IntentType>([
   "ACCEPT_ORDER", "REJECT_ORDER", "GO_ONLINE", "NEXT_ORDER", "CANCEL_RIDE",
-  "EMERGENCY", "REPORT_HAZARD", "CALL_CUSTOMER", "QUERY_EARNINGS", "QUERY_DISTANCE",
+  "REPORT_HAZARD", "QUERY_EARNINGS", "QUERY_DISTANCE",
+  // EMERGENCY and CALL_CUSTOMER are deliberately NOT fast: their cues are bare
+  // substrings ("accident", "danger", "call") and the mic is always on, so an
+  // aside like "there was an accident near Domlur" must go to the model (which has
+  // ride context and the final say) — never fire SOS / dial straight from a keyword.
 ]);
 
 // POST /api/interpret — turn a (multilingual) transcript into a structured intent
@@ -32,6 +36,10 @@ const FAST_INTENTS = new Set<IntentType>([
 // to the India-tuned Sarvam model (with conversation history, so it's context-aware),
 // then Gemini, then rules. Keys never leave the server; failures fall back safely.
 export async function POST(request: Request) {
+  // Bound the payload (mirrors the cap on /api/stt): `history` is client-supplied and
+  // parsed in full, so reject an oversized body before JSON.parse.
+  const len = Number(request.headers.get("content-length") || 0);
+  if (len > 64 * 1024) return jsonError("Payload too large", 413);
   let body: Body;
   try {
     body = (await request.json()) as Body;
@@ -40,6 +48,10 @@ export async function POST(request: Request) {
   }
   const transcript = (body.transcript ?? "").trim().slice(0, 500);
   if (!transcript) return jsonError("Missing 'transcript'", 400);
+  // Clamp history to a few short turns regardless of what the client sent.
+  body.history = Array.isArray(body.history)
+    ? body.history.slice(-6).map((h) => ({ role: String(h?.role ?? "").slice(0, 12), text: String(h?.text ?? "").slice(0, 200) }))
+    : [];
 
   const rules = interpret(transcript, { awaitingConfirm: body.awaitingConfirm });
   const sarvam = process.env.SARVAM_API_KEY?.trim();
