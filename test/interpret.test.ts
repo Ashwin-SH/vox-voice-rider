@@ -48,6 +48,30 @@ test("read-back context detects yes / no", () => {
   assert.equal(interpret("nahi cancel", { awaitingConfirm: true }).isNo, true);
 });
 
+test("native-script commands map by meaning (Kannada / Hindi / Tamil / Telugu)", () => {
+  // The browser recogniser returns native script for a non-English language, so these
+  // must match without romanization.
+  assert.equal(interpret("ಸ್ವೀಕರಿಸು").intent, "ACCEPT_ORDER");      // Kannada: accept
+  assert.equal(interpret("स्वीकार करो").intent, "ACCEPT_ORDER");    // Hindi: accept
+  assert.equal(interpret("ಬೇಡ").intent, "REJECT_ORDER");           // Kannada: don't want
+  assert.equal(interpret("नहीं चाहिए").intent, "REJECT_ORDER");     // Hindi: don't want
+  assert.equal(interpret("ಡೆಲಿವರ್ ಆಯ್ತು").intent, "MARK_DELIVERED"); // Kannada: delivered
+  assert.equal(interpret("पैसे मिल गए").intent, "RECORD_CASH");     // Hindi: got the cash
+  assert.equal(interpret("ಮುಂದಿನ ಆರ್ಡರ್").intent, "NEXT_ORDER");    // Kannada: next order
+});
+
+test("native-script yes/no in a read-back", () => {
+  assert.equal(interpret("ಹೌದು", { awaitingConfirm: true }).isYes, true);  // Kannada: yes
+  assert.equal(interpret("हाँ", { awaitingConfirm: true }).isYes, true);     // Hindi: yes
+  assert.equal(interpret("ಇಲ್ಲ", { awaitingConfirm: true }).isNo, true);    // Kannada: no
+});
+
+test("picks the command out of a longer, noisy utterance", () => {
+  // "the phrase that matters" inside filler, in both scripts.
+  assert.equal(interpret("umm bhaiya yeh wala order le lo please").intent, "ACCEPT_ORDER");
+  assert.equal(interpret("ಸ್ವಲ್ಪ ಇರಿ ಸರಿ ಡೆಲಿವರ್ ಆಗಿದೆ").intent, "MARK_DELIVERED");
+});
+
 test("unclear speech → UNKNOWN", () => {
   assert.equal(interpret("blah wobble zzz").intent, "UNKNOWN");
 });
