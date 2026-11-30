@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Order, OrderStatus, GeoPoint } from "@/lib/types";
 import { CONFIDENCE_FLOOR, CLIENT_INTENTS, type Decision, type IntentType } from "@/lib/intents";
+import { isTerseConfirm } from "@/lib/interpret";
 import { type VoiceState } from "./VoxBubble";
 import VoxBubble from "./VoxBubble";
 import LanguageModal from "./LanguageModal";
@@ -95,19 +96,6 @@ interface Props {
   hasGemini: boolean;
   hasSarvam: boolean;
   voiceProvider: string;
-}
-
-// A terse, standalone affirmation. Gates the hands-free cash confirm so only a
-// deliberate "yes" records money — not a yes-like word inside a sentence the rider
-// says to the customer ("haan theek hai", 3 words → rejected). A tap always counts.
-const YES_TOKENS = new Set([
-  "yes", "yeah", "yep", "yup", "ya", "haan", "ha", "han", "haa",
-  "ok", "okay", "okey", "sari", "sahi", "theek", "thik", "correct", "right",
-  "confirm", "done", "howdu", "hudu", "aytu", "aythu", "ho", "gaya", "hogaya",
-]);
-function isTerseYes(t: string): boolean {
-  const w = t.toLowerCase().replace(/[^\p{L}\s]/gu, "").trim().split(/\s+/).filter(Boolean);
-  return w.length > 0 && w.length <= 2 && w.every((x) => YES_TOKENS.has(x));
 }
 
 export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props) {
@@ -528,10 +516,15 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
           return;
         }
         if (r.isYes) {
-          // Hands-free, the mic stays open through the read-back. Only a DELIBERATE,
-          // standalone "yes" records the cash — never a yes-like word buried in what
-          // the rider says to the customer ("haan theek hai"). A tap always counts.
-          if (ambient && !isTerseYes(transcript)) { setVoice("confirm"); return; }
+          // Hands-free, the mic stays open through the read-back. The model already
+          // classed this as a yes (any script); requiring it to be TERSE (≤2 words)
+          // is what makes it deliberate — a yes buried in chatter to the customer
+          // ("haan theek hai" / "हाँ ठीक है") is rejected. A tap always counts.
+          if (ambient && !isTerseConfirm(transcript)) {
+            setFeedback("Say just “yes” to confirm."); // visual-only: never talks over
+            setVoice("confirm");
+            return;
+          }
           const res = await confirmCash();
           void sp(res?.feedback ?? "Recorded.");
           return;

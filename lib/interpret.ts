@@ -113,3 +113,14 @@ export function likelyActions(status?: string): IntentType[] {
     default: return [];
   }
 }
+
+// A terse answer — one or two words. Gates the HANDS-FREE cash read-back confirm:
+// the model has already decided this utterance is a "yes" (isYes) and it works in
+// any script, so terseness is the only extra signal needed to require a DELIBERATE,
+// standalone yes. A rider's "haan theek hai" / "हाँ ठीक है" said to the customer is
+// 3 words → rejected, while a one-word "yes" / "ಹೌದು" / "हाँ" / "ஆம்" / "అవును"
+// passes. Script-agnostic on purpose — no per-language lexicon to keep in sync.
+export function isTerseConfirm(transcript: string): boolean {
+  const words = transcript.trim().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 2;
+}

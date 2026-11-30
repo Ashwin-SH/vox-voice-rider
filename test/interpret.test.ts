@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { interpret, extractAmount } from "../lib/interpret";
+import { interpret, extractAmount, isTerseConfirm } from "../lib/interpret";
 
 test("maps multilingual accept phrases → ACCEPT_ORDER", () => {
   assert.equal(interpret("accept").intent, "ACCEPT_ORDER");
@@ -28,6 +28,19 @@ test("cash intent extracts the amount", () => {
   const b = interpret("collected 320 rupees");
   assert.equal(b.intent, "RECORD_CASH");
   assert.equal(b.amount, 320);
+});
+
+test("isTerseConfirm gates the hands-free cash confirm, script-agnostically", () => {
+  // Deliberate standalone yes passes — in any script (browser recogniser returns
+  // native text), which the old romanized lexicon wrongly rejected.
+  for (const yes of ["yes", "haan", "ok", "ಹೌದು", "ಸರಿ", "हाँ", "ठीक है", "ஆம்", "అవును"]) {
+    assert.equal(isTerseConfirm(yes), true, `expected terse: "${yes}"`);
+  }
+  // A yes-like word buried in chatter to the customer is rejected (>2 words).
+  for (const chatter of ["haan theek hai", "हाँ ठीक है भैया", "yes that works for me"]) {
+    assert.equal(isTerseConfirm(chatter), false, `expected rejected: "${chatter}"`);
+  }
+  assert.equal(isTerseConfirm("   "), false); // empty / whitespace never confirms
 });
 
 test("read-back context detects yes / no", () => {
