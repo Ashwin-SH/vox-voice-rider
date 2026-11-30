@@ -104,6 +104,10 @@ actions.
   server-side; an out-of-zone delivery is genuinely blocked.
 - Real STT/TTS/understanding/translation when `SARVAM_API_KEY` is set; browser Web
   Speech + rule interpreter when keyless. Multilingual + code-switching.
+  - **Keyless language note:** without a key, listening is done in `en-IN`, so Hindi
+    and Kannada work when spoken in Latin-style Hinglish (*"order le lo"*, *"haan"*,
+    *"pickup ho gaya"*). Pure Devanagari/Kannada-script speech needs `SARVAM_API_KEY`
+    (Sarvam understands any script). This is by design, not a bug.
 - Earnings/rides totals read from real PAID orders.
 - VOX Trace, metrics and taps-saved — read from actual engine responses, nothing
   scripted.
