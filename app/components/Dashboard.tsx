@@ -287,9 +287,24 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
     }
   }, [platform]);
 
-  // Recover an in-flight ride on reload (otherwise start clean/offline).
+  // Fresh start for a NEW visitor; recover in-flight only on a same-session reload.
+  // The ride state lives in the (shared, hosted) database, so without this every new
+  // visitor — even in incognito — would inherit the previous session's leftover ride.
+  // A new browser session (new tab / incognito / new person) resets to the clean,
+  // deterministic demo; a reload within the same session keeps your ride in progress.
   useEffect(() => {
-    fetch("/api/orders/current", { cache: "no-store" })
+    let sameSession = false;
+    try {
+      sameSession = !!sessionStorage.getItem("vox.session");
+      sessionStorage.setItem("vox.session", "1");
+    } catch {
+      /* private mode / storage blocked → treat as a new session (reset) */
+    }
+    if (!sameSession) {
+      void simRef.current.reset(); // new visitor → clean deterministic demo
+      return;
+    }
+    fetch("/api/orders/current", { cache: "no-store" }) // same-session reload → recover the ride
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         const o = d?.order as Order | undefined;
