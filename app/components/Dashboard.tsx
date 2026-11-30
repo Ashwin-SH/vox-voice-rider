@@ -174,7 +174,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
         // guard (speakingRef) armed through that whole window — clear it together with
         // the `speaking` state, not early, or handleAmbient is unguarded for exactly
         // the cooldown it exists to cover.
-        setTimeout(() => { if (speakSeq.current === seq) { speakingRef.current = false; setSpeaking(false); } }, 450);
+        setTimeout(() => { if (speakSeq.current === seq) { speakingRef.current = false; setSpeaking(false); } }, 300);
       };
       const p = hasSarvam ? speech.speakSarvam(text, l) : speech.speak(text, voiceLangRef.current);
       void p.then(done);
@@ -186,11 +186,11 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   // System cue (offer read-out, arrival). Skip while the rider is mid-interaction so
   // VOX doesn't talk over an open mic.
   const announce = useCallback(
-    (text: string) => {
+    (text: string): Promise<void> => {
       const interacting =
         voiceRef.current === "listening" || voiceRef.current === "processing";
-      if (interacting) return;
-      void say(text);
+      if (interacting) return Promise.resolve();
+      return say(text); // resolves when the read-out finishes — the sim waits for this before starting the timer
     },
     [say]
   );
@@ -203,7 +203,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       playChime();
       setFeedback(`${plat.requestLabel} · ${o.pickup_name} → ${o.drop_name}`);
       const verb = plat.kind === "food" ? `Pick up from ${o.pickup_name}. Deliver to ${o.drop_name}.` : `Pickup ${o.pickup_name}. Drop ${o.drop_name}.`;
-      announce(`${plat.requestLabel}. ${verb} ${o.distance_km} kilometres. You earn ${o.earnings} rupees. Say accept or reject.`);
+      return announce(`${plat.requestLabel}. ${verb} ${o.distance_km} kilometres. You earn ${o.earnings} rupees. Say accept or reject.`);
     },
     onArrive: (where, o) => {
       if (where === "pickup") {

@@ -67,7 +67,7 @@ function pointTowards(a: GeoPoint, b: GeoPoint, meters: number): GeoPoint {
 export function useRideSim(opts: {
   activeOrder: Order | null; // the accepted ride in flight (null when none)
   kind: "ride" | "food"; // which scenario pool to offer (per the active platform skin)
-  onOffer: (o: Order) => void; // chime + spoken read-out of a new request
+  onOffer: (o: Order) => void | Promise<void>; // chime + spoken read-out; resolves when the read-out ends
   onArrive: (where: "pickup" | "drop", o: Order) => void; // spoken arrival cue
   onExpire: () => void; // a request timed out
 }): RideSim {
@@ -150,10 +150,18 @@ export function useRideSim(opts: {
           setOfferSecsLeft(0);
           return; // phase derives to NO_RIDES
         }
-        deadlineRef.current = Date.now() + OFFER_SECONDS * 1000;
+        // Show the offer immediately, but DON'T start the 30s countdown until the
+        // spoken read-out has actually been delivered — otherwise slow (live) Sarvam
+        // TTS latency eats the rider's decision window before they've even heard it.
+        deadlineRef.current = 0; // 0 = read-out pending; the countdown effect holds at full
         setOffer(cand);
         setOfferSecsLeft(OFFER_SECONDS);
-        onOfferRef.current(cand);
+        Promise.resolve(onOfferRef.current(cand)).catch(() => {}).then(() => {
+          // Arm the window only if this same offer is still on the table.
+          if (offerRef.current?.id === cand.id && onlineRef.current && !activeRef.current && deadlineRef.current === 0) {
+            deadlineRef.current = Date.now() + OFFER_SECONDS * 1000;
+          }
+        });
       }, delayMs);
     },
     []
@@ -163,6 +171,7 @@ export function useRideSim(opts: {
   useEffect(() => {
     if (!offer) return;
     const id = setInterval(() => {
+      if (deadlineRef.current === 0) { setOfferSecsLeft(OFFER_SECONDS); return; } // read-out still playing — hold, don't count
       const left = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
       setOfferSecsLeft(left);
       if (left <= 0) {
@@ -279,6 +288,7 @@ export function useRideSim(opts: {
   const goOnline = useCallback(() => {
     setOnline(true);
     onlineRef.current = true;
+    skipRef.current.clear(); // fresh offer pool each time online — recover from a prior exhaust ("no rides")
     presentNextOffer(2200);
   }, [presentNextOffer]);
 

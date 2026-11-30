@@ -115,7 +115,7 @@ export function useLiveListen(
         // Only the CURRENT session restarts; a stale session's onend is ignored, so
         // there's no runaway/overlapping restart loop. A short gap keeps CPU sane.
         if (rec === r && !stopped && !fired && !document.hidden) {
-          restartTimer = setTimeout(start, 300);
+          restartTimer = setTimeout(start, 150); // re-arm quickly so the rider isn't left waiting after VOX finishes
         }
       };
       try {

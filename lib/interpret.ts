@@ -12,28 +12,37 @@ export interface Interpretation {
 // MEANING not exact wording. This is the keyless best-effort path; when a key is
 // present the Gemini interpreter (app/api/interpret) does the real understanding.
 // Order matters: more specific intents first.
+// Each list carries English + romanized + NATIVE-SCRIPT forms (Kannada / Hindi /
+// Tamil / Telugu). The always-on browser recogniser returns native script when the
+// rider picks a non-English language, so without these a "ಸ್ವೀಕರಿಸು" / "स्वीकार" never
+// matched. Native stems are kept (substring match covers inflections), which is how
+// VOX picks the command that matters out of a longer, noisy utterance in any language.
 const CUES: { intent: IntentType; words: string[] }[] = [
-  { intent: "GO_ONLINE", words: ["go online", "online ho", "start shift", "start working", "duty on", "ready for rides", "i am ready", "i'm ready", "let's go online"] },
-  { intent: "QUERY_EARNINGS", words: ["how much have i earned", "how much did i earn", "how much have i made", "my earnings", "total earnings", "kitna kamaya", "kitne paise kamaye", "kamai", "estu sikthu", "estu duddu banthu", "how much today"] },
-  { intent: "QUERY_DISTANCE", words: ["how far", "far is", "how much distance", "kitna door", "kitni door", "door hai", "eshtu doora", "eshtu dura", "estu dura", "how many km", "how many kilometre", "how many kilometer", "distance to"] },
-  { intent: "CALL_CUSTOMER", words: ["call", "phone", "ring", "dial", "baat kar", "customer ko", "grahak", "kare maadi", "karemaadi", "call maadi", "phone karo", "customer ge call"] },
-  { intent: "MARK_PICKED_UP", words: ["picked up", "pick up", "pickup", "pick ho", "uthaya", "uthaa liya", "le liya", "parcel liya", "tegond", "tagond", "pick aytu", "got the parcel", "collected parcel", "order collected", "got the food", "food ready", "order ready", "reached restaurant", "restaurant talupide", "passenger on", "passenger in"] },
-  { intent: "MARK_DELIVERED", words: ["deliver", "delivered", "pahuncha", "pahunchaya", "de diya", "hand over", "handover", "kottu", "kottaytu", "tagandu", "drop kar", "dropped", "delivery done", "deliver aytu"] },
-  { intent: "RECORD_CASH", words: ["cash", "paise", "paisa", "rupaye", "rupay", "rupee", "rupees", "collected", "mil gaya", "mila", "dudu", "payment", "paid", "received"] },
-  { intent: "START_NAVIGATION", words: ["navigate", "navigation", "chalo", "nikal", "raasta dikha", "route", "go to pickup", "start nav", "hogu", "direction", "lead the way"] },
-  { intent: "NEXT_ORDER", words: ["next order", "next", "agla order", "agla", "mundina", "aage", "another order", "new order"] },
+  { intent: "GO_ONLINE", words: ["go online", "online ho", "start shift", "start working", "duty on", "ready for rides", "i am ready", "i'm ready", "let's go online", "ಆನ್‌ಲೈನ್", "ಶುರು ಮಾಡು", "ऑनलाइन", "शुरू करो", "ஆன்லைன்", "ఆన్‌లైన్"] },
+  { intent: "QUERY_EARNINGS", words: ["how much have i earned", "how much did i earn", "how much have i made", "my earnings", "total earnings", "kitna kamaya", "kitne paise kamaye", "kamai", "estu sikthu", "estu duddu banthu", "how much today", "ಎಷ್ಟು ಸಿಕ್ತು", "ಎಷ್ಟು ದುಡ್ಡು", "ಗಳಿಕೆ", "कितना कमाया", "कमाई", "कितने पैसे", "ಎಷ್ಟು ಸಂಪಾದನೆ"] },
+  { intent: "QUERY_DISTANCE", words: ["how far", "far is", "how much distance", "kitna door", "kitni door", "door hai", "eshtu doora", "eshtu dura", "estu dura", "how many km", "how many kilometre", "how many kilometer", "distance to", "ಎಷ್ಟು ದೂರ", "कितनी दूर", "कितना दूर", "எவ்வளவு தூரம்", "ఎంత దూరం"] },
+  { intent: "CALL_CUSTOMER", words: ["call", "phone", "ring", "dial", "baat kar", "customer ko", "grahak", "kare maadi", "karemaadi", "call maadi", "phone karo", "customer ge call", "ಕರೆ ಮಾಡು", "ಫೋನ್ ಮಾಡು", "कॉल करो", "फ़ोन करो", "बात करो", "அழை", "కాల్ చేయి"] },
+  { intent: "MARK_PICKED_UP", words: ["picked up", "pick up", "pickup", "pick ho", "uthaya", "uthaa liya", "le liya", "parcel liya", "tegond", "tagond", "pick aytu", "got the parcel", "collected parcel", "order collected", "got the food", "food ready", "order ready", "reached restaurant", "restaurant talupide", "passenger on", "passenger in", "ಪಿಕಪ್", "ತೆಗೆದುಕೊಂಡೆ", "ಪಾರ್ಸೆಲ್ ಸಿಕ್ತು", "उठा लिया", "पिकअप", "पार्सल लिया", "எடுத்துக்கொண்டேன்", "తీసుకున్నాను"] },
+  { intent: "MARK_DELIVERED", words: ["deliver", "delivered", "pahuncha", "pahunchaya", "de diya", "hand over", "handover", "kottu", "kottaytu", "tagandu", "drop kar", "dropped", "delivery done", "deliver aytu", "ಡೆಲಿವರ್", "ತಲುಪಿಸಿದೆ", "ಕೊಟ್ಟೆ", "डिलीवर", "पहुँचा दिया", "दे दिया", "கொடுத்துவிட்டேன்", "అందించాను"] },
+  { intent: "RECORD_CASH", words: ["cash", "paise", "paisa", "rupaye", "rupay", "rupee", "rupees", "collected", "mil gaya", "mila", "dudu", "payment", "paid", "received", "ಹಣ", "ದುಡ್ಡು", "ನಗದು", "ಕ್ಯಾಶ್", "पैसे", "नकद", "रुपये", "कैश", "பணம்", "డబ్బు"] },
+  { intent: "START_NAVIGATION", words: ["navigate", "navigation", "chalo", "nikal", "raasta dikha", "route", "go to pickup", "start nav", "hogu", "direction", "lead the way", "ದಾರಿ", "ನ್ಯಾವಿಗೇಟ್", "रास्ता", "नेविगेट", "வழி", "దారి"] },
+  { intent: "NEXT_ORDER", words: ["next order", "next", "agla order", "agla", "mundina", "aage", "another order", "new order", "ಮುಂದಿನ", "अगला", "अगला ऑर्डर", "அடுத்த", "తరువాత"] },
   { intent: "REPORT_HAZARD", words: ["hazard", "traffic", "jam", "road block", "raasta kharab", "pothole", "block hai", "accident ahead"] },
   { intent: "EMERGENCY", words: ["emergency", "help me", "sos", "bachao", "danger", "accident", "madad"] },
-  { intent: "REJECT_ORDER", words: ["reject", "decline", "skip", "not this one", "mat lo", "nahi chahiye", "chhod do", "chod do", "pass this", "don't want", "dont want", "reject maadi", "beda bidu", "ignore this"] },
-  { intent: "CANCEL_RIDE", words: ["cancel ride", "cancel the ride", "cancel order", "ride cancel", "cancel maadi", "band karo", "cancel this"] },
+  { intent: "REJECT_ORDER", words: ["reject", "decline", "skip", "not this one", "mat lo", "nahi chahiye", "chhod do", "chod do", "pass this", "don't want", "dont want", "reject maadi", "beda bidu", "ignore this", "ಬೇಡ", "ತಿರಸ್ಕರಿಸು", "ಬಿಡು", "नहीं चाहिए", "मत लो", "छोड़ दो", "रिजेक्ट", "வேண்டாம்", "వద్దు"] },
+  { intent: "CANCEL_RIDE", words: ["cancel ride", "cancel the ride", "cancel order", "ride cancel", "cancel maadi", "band karo", "cancel this", "ರೈಡ್ ಕ್ಯಾನ್ಸಲ್", "राइड कैंसिल", "कैंसिल करो"] },
   { intent: "ACCEPT_ORDER", words: ["accept", "le lo", "lelo", "le lenge", "haan le", "swikar", "howdu", "take it", "accept maadi", "accept karo", "order le", "yes take", "take this", "i'll take it",
     // Kannada "sweekar/sikar" (accept) family — "naanu sikar sithene", "e rider sikar vagithe", etc.
     // (substring match, so "sikar"/"sweekar" already cover -is/-isu/-a suffixes).
-    "sikar", "sikkar", "sweekar", "swikaar", "tagotini", "tagothini", "tagonti"] },
+    "sikar", "sikkar", "sweekar", "swikaar", "tagotini", "tagothini", "tagonti",
+    // Native script: Kannada / Hindi / Tamil / Telugu accept + take.
+    "ಸ್ವೀಕರಿಸು", "ಸ್ವೀಕಾರ", "ಒಪ್ಪಿಕೊ", "ತಗೋ", "ತೆಗೆದುಕೊ", "स्वीकार", "ले लो", "ले लिया", "ஏற்றுக்கொள்", "எடுத்துக்கொள்", "అంగీకరించు", "తీసుకో"] },
 ];
 
-const YES = ["yes", "yeah", "yep", "haan", "haa", "ok", "okay", "sari", "howdu", "theek", "confirm", "record it", "correct", "right", "ho gaya"];
-const NO = ["no", "nahi", "beda", "cancel", "stop", "galat", "wrong", "mat karo"];
+const YES = ["yes", "yeah", "yep", "haan", "haa", "ok", "okay", "sari", "howdu", "theek", "confirm", "record it", "correct", "right", "ho gaya",
+  "ಹೌದು", "ಸರಿ", "हाँ", "ठीक है", "सही", "ஆம்", "சரி", "అవును", "సరే"];
+const NO = ["no", "nahi", "beda", "cancel", "stop", "galat", "wrong", "mat karo",
+  "ಇಲ್ಲ", "ಬೇಡ", "नहीं", "ना", "இல்லை", "வேண்டாம்", "కాదు", "వద్దు"];
 
 // Whole-word match (t is space-padded) so short tokens like "ok" don't fire on "broke".
 const hasWord = (t: string, words: string[]) => words.some((w) => t.includes(` ${w} `));
@@ -82,7 +91,10 @@ export function extractAmount(text: string): number | undefined {
 export function interpret(transcript: string, ctx: { awaitingConfirm?: boolean } = {}): Interpretation {
   // Lowercase + collapse punctuation to spaces, so "Yes." / "Nahi, cancel." match
   // (Sarvam returns punctuated transcripts). Digits are kept, so amounts survive.
-  const t = ` ${transcript.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  // Keep letters, numbers AND combining marks (\p{M}): Kannada/Devanagari/Tamil/Telugu
+  // vowel signs + viramas are marks, so WITHOUT \p{M} native words get shattered
+  // ("ಸ್ವೀಕರಿಸು" → "ಸ ವ ಕರ ಸ") and never match. This is why native script failed.
+  const t = ` ${transcript.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim()} `;
 
   if (ctx.awaitingConfirm) {
     if (hasWord(t, NO)) return { intent: "UNKNOWN", isNo: true, transcript };
