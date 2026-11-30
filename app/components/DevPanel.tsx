@@ -10,7 +10,7 @@ import type { Order } from "@/lib/types";
 // a validation bypass); movement controls drive the demo simulation.
 const MANUAL: { intent: IntentType; label: string; kind?: "geo" | "cash" }[] = [
   { intent: "START_NAVIGATION", label: "Navigate" },
-  { intent: "MARK_PICKED_UP", label: "Picked up" },
+  { intent: "MARK_PICKED_UP", label: "Picked up", kind: "geo" }, // pickup is geofenced too → must send GPS
   { intent: "CALL_CUSTOMER", label: "Call" },
   { intent: "MARK_DELIVERED", label: "Deliver", kind: "geo" },
   { intent: "RECORD_CASH", label: "Cash", kind: "cash" },
