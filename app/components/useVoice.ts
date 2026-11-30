@@ -23,6 +23,7 @@ export function useVoice() {
   const recogRef = useRef<SpeechRecognition | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null); // the currently-playing Sarvam audio
+  const ttsAbortRef = useRef<{ ctrl: AbortController; deliberate: boolean } | null>(null); // an in-flight TTS fetch (not yet playing)
   // Chrome populates the voice list asynchronously (getVoices() is [] on a fresh
   // page and fills on 'voiceschanged'). Cache it so even the FIRST spoken line can
   // use a good voice instead of the robotic default.
@@ -89,6 +90,20 @@ export function useVoice() {
   // Cut off whatever VOX is currently saying (browser synthesis AND Sarvam audio),
   // so only one voice is ever heard at a time — the latest utterance wins.
   const stopSpeaking = useCallback(() => {
+    // Also cancel a TTS request that hasn't started playing yet (the slow
+    // translate+synth round-trip for a non-English reply). Otherwise its audio
+    // arrives a beat later and talks OVER the mic we're about to open / the next
+    // line — which is exactly what swallowed tap-to-talk commands.
+    const h = ttsAbortRef.current;
+    if (h) {
+      h.deliberate = true;
+      try {
+        h.ctrl.abort();
+      } catch {
+        /* ignore */
+      }
+      ttsAbortRef.current = null;
+    }
     try {
       window.speechSynthesis?.cancel();
     } catch {
@@ -241,14 +256,20 @@ export function useVoice() {
     async (text: string, lang: string): Promise<void> => {
       if (!text) return;
       stopSpeaking(); // cut any previous reply/announcement first — one voice at a time
+      const ctrl = new AbortController();
+      const handle = { ctrl, deliberate: false };
+      ttsAbortRef.current = handle;
+      const timeout = setTimeout(() => ctrl.abort(), 12000); // genuine timeout (not a deliberate cut)
       let url: string | null = null;
       try {
         const res = await fetch("/api/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text, lang }),
-          signal: AbortSignal.timeout(12000),
+          signal: ctrl.signal,
         });
+        clearTimeout(timeout);
+        if (ttsAbortRef.current === handle) ttsAbortRef.current = null; // fetch done — playback owns the cut from here
         if (!res.ok) throw new Error("tts-failed");
         const blob = await res.blob();
         url = URL.createObjectURL(blob);
@@ -278,8 +299,14 @@ export function useVoice() {
           });
         });
       } catch {
+        clearTimeout(timeout);
+        if (ttsAbortRef.current === handle) ttsAbortRef.current = null;
         if (url) URL.revokeObjectURL(url);
-        await speak(text, lang); // genuine fetch/TTS failure → browser fallback
+        // A DELIBERATE cut (tap-to-talk, or a newer line) must stay silent — never
+        // replay the just-cancelled line through the browser voice, which is what
+        // created the overlap. Only a real fetch/TTS failure or timeout falls back.
+        if (handle.deliberate) return;
+        await speak(text, lang);
       }
     },
     [speak, stopSpeaking]

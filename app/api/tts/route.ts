@@ -48,10 +48,13 @@ export async function POST(request: Request) {
       /* keep English */
     }
   }
-  // enable_preprocessing gives better prosody on numbers/English in mixed text; a
-  // slightly slower pace reads warmer. Clamp pace to Bulbul's 0.3–3 range so a
-  // typo'd SARVAM_PACE can't 502 every call into the robotic browser fallback.
-  const pace = Math.min(3, Math.max(0.3, Number(process.env.SARVAM_PACE) || 0.95));
+  // enable_preprocessing gives better prosody on numbers/English in mixed text.
+  // Pace a touch above 1 reads briskly but stays clear (riders are on the move and
+  // the offer window is short); loudness >1 keeps it audible over traffic. Both are
+  // clamped to Bulbul's 0.3–3 range so a typo'd env value can't 502 every call into
+  // the robotic browser fallback.
+  const pace = Math.min(3, Math.max(0.3, Number(process.env.SARVAM_PACE) || 1.1));
+  const loudness = Math.min(3, Math.max(0.3, Number(process.env.SARVAM_LOUDNESS) || 1.4));
   const pool = speakerPool();
   // Try the primary voice; fall back to the next ONLY for a speaker-specific failure
   // (HTTP 400 = bad/unavailable speaker, or an empty audio payload). A 401/403/429
@@ -65,7 +68,7 @@ export async function POST(request: Request) {
       res = await fetch("https://api.sarvam.ai/text-to-speech", {
         method: "POST",
         headers: { "api-subscription-key": key, "Content-Type": "application/json" },
-        body: JSON.stringify({ text, target_language_code: lang, speaker, model: "bulbul:v3", enable_preprocessing: true, pace }),
+        body: JSON.stringify({ text, target_language_code: lang, speaker, model: "bulbul:v3", enable_preprocessing: true, pace, loudness }),
         signal: AbortSignal.timeout(10000),
       });
     } catch (e) {
