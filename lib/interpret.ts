@@ -32,6 +32,9 @@ const CUES: { intent: IntentType; words: string[] }[] = [
   { intent: "REJECT_ORDER", words: ["reject", "decline", "skip", "not this one", "mat lo", "nahi chahiye", "chhod do", "chod do", "pass this", "don't want", "dont want", "reject maadi", "beda bidu", "ignore this", "ಬೇಡ", "ತಿರಸ್ಕರಿಸು", "ಬಿಡು", "नहीं चाहिए", "मत लो", "छोड़ दो", "रिजेक्ट", "வேண்டாம்", "వద్దు"] },
   { intent: "CANCEL_RIDE", words: ["cancel ride", "cancel the ride", "cancel order", "ride cancel", "cancel maadi", "band karo", "cancel this", "ರೈಡ್ ಕ್ಯಾನ್ಸಲ್", "राइड कैंसिल", "कैंसिल करो"] },
   { intent: "ACCEPT_ORDER", words: ["accept", "le lo", "lelo", "le lenge", "haan le", "swikar", "howdu", "take it", "accept maadi", "accept karo", "order le", "yes take", "take this", "i'll take it",
+    // Common speech-to-text mishears of "accept" (near-homophones) — in this rider
+    // context these are always the accept command, never their literal meaning.
+    "except", "excerpt", "a sept", "i accept", "ex accept",
     // Kannada "sweekar/sikar" (accept) family — "naanu sikar sithene", "e rider sikar vagithe", etc.
     // (substring match, so "sikar"/"sweekar" already cover -is/-isu/-a suffixes).
     "sikar", "sikkar", "sweekar", "swikaar", "tagotini", "tagothini", "tagonti",
