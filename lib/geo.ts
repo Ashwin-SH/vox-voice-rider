@@ -16,3 +16,8 @@ export function distanceMeters(a: GeoPoint, b: GeoPoint): number {
 
 // How close the rider must be to the drop for a delivery to be allowed.
 export const DELIVERY_GEOFENCE_M = 100;
+
+// Same proof for the pickup end: the rider must actually be at the pickup point to
+// mark it picked up — so "voice can replace the tap, never the location" holds for
+// both ends of the job, not just delivery.
+export const PICKUP_GEOFENCE_M = 100;

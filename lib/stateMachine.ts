@@ -1,7 +1,7 @@
 import type { Decision, IntentInput } from "./intents";
 import { CONFIDENCE_FLOOR, MAX_CASH } from "./intents";
 import type { Order } from "./types";
-import { distanceMeters, DELIVERY_GEOFENCE_M } from "./geo";
+import { distanceMeters, DELIVERY_GEOFENCE_M, PICKUP_GEOFENCE_M } from "./geo";
 
 // Pure decision function: given the current order and a (possibly multilingual,
 // possibly misheard) intent, decide what is ALLOWED. No DB, no I/O — fully
@@ -75,8 +75,27 @@ export function decide(order: Order | null, input: IntentInput): Decision {
     case "MARK_PICKED_UP": {
       if (!order || order.status === "AVAILABLE")
         return block("Order not accepted yet.", "Accept the order before pickup.");
-      if (order.status === "ACCEPTED" || order.status === "NAVIGATING_PICKUP")
-        return pass("PICKED_UP", "MARK_PICKED_UP", `Pickup confirmed. Deliver to ${order.drop_name}.`);
+      if (order.status === "ACCEPTED" || order.status === "NAVIGATING_PICKUP") {
+        // Same location proof as delivery: the rider must actually be at the pickup
+        // point. Voice can replace the tap, never the geofence.
+        if (
+          typeof input.riderLat !== "number" || !Number.isFinite(input.riderLat) ||
+          typeof input.riderLng !== "number" || !Number.isFinite(input.riderLng)
+        )
+          return block("Rider location unavailable.", "I can't confirm your location, so I haven't marked the pickup.");
+        const distanceM = distanceMeters(
+          { lat: input.riderLat, lng: input.riderLng },
+          { lat: order.pickup_lat, lng: order.pickup_lng }
+        );
+        const geo = { distanceM, thresholdM: PICKUP_GEOFENCE_M, within: distanceM <= PICKUP_GEOFENCE_M };
+        if (!geo.within)
+          return block(
+            `Rider ${distanceM}m from pickup (> ${PICKUP_GEOFENCE_M}m geofence).`,
+            `You're still ${distanceM} metres from the pickup. I haven't marked it picked up.`,
+            { geo }
+          );
+        return pass("PICKED_UP", "MARK_PICKED_UP", `Pickup confirmed. Deliver to ${order.drop_name}.`, { geo });
+      }
       return block("Parcel already picked up.", "You've already picked up this parcel.");
     }
 

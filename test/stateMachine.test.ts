@@ -14,8 +14,10 @@ function order(status: OrderStatus): Order {
     customer_phone: "+91 90000 11111", created_at: new Date().toISOString(),
   };
 }
-const AT_DROP = { riderLat: 12.9609, riderLng: 77.6387 };   // ~0 m
-const FAR = { riderLat: 12.9719, riderLng: 77.6412 };       // ~1.5 km away
+const AT_DROP = { riderLat: 12.9609, riderLng: 77.6387 };    // ~0 m from drop
+const FAR = { riderLat: 12.9719, riderLng: 77.6412 };        // ~1.5 km from drop (= the pickup point)
+const AT_PICKUP = { riderLat: 12.9719, riderLng: 77.6412 };  // ~0 m from pickup
+const FAR_FROM_PICKUP = { riderLat: 12.9609, riderLng: 77.6387 }; // ~1.5 km from pickup (= the drop)
 const i = (p: Partial<IntentInput> & { intent: IntentInput["intent"] }): IntentInput => p;
 
 test("ACCEPT on AVAILABLE is allowed → ACCEPTED", () => {
@@ -104,10 +106,23 @@ test("CALL_CUSTOMER on active order returns the phone as a side effect", () => {
   assert.ok(d.sideEffect?.value);
 });
 
-test("MARK_PICKED_UP on accepted order → PICKED_UP", () => {
-  const d = decide(order("ACCEPTED"), i({ intent: "MARK_PICKED_UP" }));
+test("MARK_PICKED_UP at the pickup point → PICKED_UP", () => {
+  const d = decide(order("ACCEPTED"), i({ intent: "MARK_PICKED_UP", ...AT_PICKUP }));
   assert.equal(d.validation, "PASSED");
   assert.equal(d.statusAfter, "PICKED_UP");
+});
+
+test("MARK_PICKED_UP far from pickup is blocked with distance (same proof as delivery)", () => {
+  const d = decide(order("ACCEPTED"), i({ intent: "MARK_PICKED_UP", ...FAR_FROM_PICKUP }));
+  assert.equal(d.validation, "BLOCKED");
+  assert.equal(d.statusAfter, null);
+  assert.ok(d.geo && d.geo.within === false, "geo should report out-of-zone");
+});
+
+test("MARK_PICKED_UP without rider location is blocked", () => {
+  const d = decide(order("ACCEPTED"), i({ intent: "MARK_PICKED_UP" }));
+  assert.equal(d.validation, "BLOCKED");
+  assert.equal(d.statusAfter, null);
 });
 
 test("START_NAVIGATION is contextual: pickup before, drop after", () => {
