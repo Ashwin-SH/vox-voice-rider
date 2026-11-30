@@ -3,6 +3,7 @@ import { jsonError } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 30; // Sarvam STT call (≤10s); ignored locally / in Docker.
 
 // POST /api/stt (multipart: file) -> Sarvam Saarika transcript. Server-side key.
 // 503 when no key, so the client falls back to the browser's Web Speech.

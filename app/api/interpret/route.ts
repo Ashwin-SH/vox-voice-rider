@@ -5,6 +5,7 @@ import type { IntentType } from "@/lib/intents";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 30; // Sarvam → Gemini fallback chain; ignored locally / in Docker.
 
 const INTENTS: IntentType[] = [
   "GO_ONLINE", "ACCEPT_ORDER", "REJECT_ORDER", "CANCEL_RIDE", "START_NAVIGATION", "MARK_PICKED_UP", "CALL_CUSTOMER",
