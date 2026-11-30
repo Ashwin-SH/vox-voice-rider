@@ -11,6 +11,7 @@ services:
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       SARVAM_SPEAKER: ${SARVAM_SPEAKER:-}
       SARVAM_PACE: ${SARVAM_PACE:-}
+      SARVAM_LOUDNESS: ${SARVAM_LOUDNESS:-}
       DATABASE_URL: postgres://vox:vox@db:5432/vox
     depends_on:
       db:
