@@ -29,23 +29,52 @@ export default function Landing({ onEnter }: { onEnter: (lang: string, locked: b
   return (
     <div className="fixed inset-0 z-[90] bg-[#070709] flex justify-center overflow-auto">
       <div className="w-full max-w-[440px] min-h-[100dvh] flex flex-col bg-canvas overflow-hidden relative shadow-vox-lg">
-        {/* hero */}
-        <div className="flex flex-col min-h-[46dvh] px-5 pt-4 pb-14 text-white bg-[linear-gradient(160deg,#7C5CFF_0%,#6A45F5_58%,#5A34E0_100%)]">
-          <div className="flex items-center justify-between">
-            <span className="text-[15px] font-extrabold tracking-tight">VOX</span>
-            <span className="text-[11px] font-medium text-white/70">Voice operating layer</span>
+        {/* hero — rebranded: deep midnight-violet with a glow, a logo mark, a mic focal,
+            and a little delivery rider scooting across the road at the bottom. */}
+        <div className="relative flex flex-col min-h-[47dvh] px-5 pt-4 pb-9 text-white overflow-hidden"
+          style={{ background: "radial-gradient(135% 105% at 50% -12%, #3A2A78 0%, #241B54 38%, #140E33 72%, #0C0A22 100%)" }}>
+          {/* faint grid texture */}
+          <div className="absolute inset-0 opacity-[0.06] pointer-events-none"
+            style={{ backgroundImage: "linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg,#fff 1px, transparent 1px)", backgroundSize: "30px 30px" }} />
+          {/* violet glow */}
+          <div className="absolute -top-24 left-1/2 -translate-x-1/2 h-72 w-72 rounded-full pointer-events-none"
+            style={{ background: "radial-gradient(circle, rgba(124,92,255,0.55) 0%, transparent 70%)" }} />
+
+          {/* top bar: logo mark + label */}
+          <div className="relative z-10 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="grid place-items-center h-8 w-8 rounded-[11px] bg-primary-500 shadow-[0_6px_18px_rgba(124,92,255,0.6)]">
+                <Mic size={16} strokeWidth={2.6} className="text-white" />
+              </span>
+              <span className="text-[16px] font-black tracking-tight">VOX</span>
+            </div>
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/55">Voice OS</span>
           </div>
-          <div className="flex-1 flex flex-col items-center justify-center gap-4">
-            <div className="relative grid place-items-center h-[76px] w-[76px]">
-              <span className="absolute h-[68px] w-[68px] rounded-full bg-white/25" style={{ animation: "voxsonar 1.8s ease-out infinite" }} />
-              <span className="absolute h-[68px] w-[68px] rounded-full bg-white/25" style={{ animation: "voxsonar 1.8s ease-out .8s infinite" }} />
-              <div className="relative z-10 grid place-items-center h-[68px] w-[68px] rounded-full bg-white/15 border border-white/35">
-                <Mic size={28} strokeWidth={2} />
+
+          {/* center: mic focal + wordmark */}
+          <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-3.5">
+            <div className="relative grid place-items-center h-[72px] w-[72px]">
+              <span className="absolute h-[64px] w-[64px] rounded-full bg-primary-400/35" style={{ animation: "voxsonar 1.8s ease-out infinite" }} />
+              <span className="absolute h-[64px] w-[64px] rounded-full bg-primary-400/35" style={{ animation: "voxsonar 1.8s ease-out .9s infinite" }} />
+              <div className="relative z-10 grid place-items-center h-[62px] w-[62px] rounded-full bg-white/10 border border-white/25 shadow-[0_10px_34px_rgba(124,92,255,0.45)]">
+                <Mic size={26} strokeWidth={2.2} />
               </div>
             </div>
             <div className="text-center">
-              <div className="text-[34px] font-black tracking-[-0.04em] leading-none">VOX</div>
-              <div className="text-[14.5px] font-medium text-white/80 mt-2">India runs on voice.</div>
+              <div className="text-[37px] font-black tracking-[-0.045em] leading-none">VOX</div>
+              <div className="text-[13.5px] font-medium text-white/75 mt-2">India runs on voice.</div>
+            </div>
+          </div>
+
+          {/* road + rider crossing left → right */}
+          <div className="relative z-10 h-12 -mx-5 mt-1">
+            <div className="absolute bottom-0 inset-x-0 h-8" style={{ background: "linear-gradient(180deg, transparent, rgba(0,0,0,0.28))" }} />
+            {/* moving dashed lane line */}
+            <div className="absolute bottom-[13px] inset-x-0 h-[2px]"
+              style={{ backgroundImage: "repeating-linear-gradient(90deg, rgba(255,255,255,0.4) 0 14px, transparent 14px 28px)", backgroundSize: "28px 2px", animation: "voxroad .5s linear infinite" }} />
+            {/* the rider */}
+            <div className="absolute bottom-[7px]" style={{ animation: "voxride 5.5s linear infinite" }}>
+              <RiderGlyph />
             </div>
           </div>
         </div>
@@ -111,4 +140,34 @@ function RoleRow({ icon, title, sub, onClick, href }: { icon: React.ReactNode; t
     </>
   );
   return href ? <a href={href} className={cls}>{inner}</a> : <button onClick={onClick} className={cls}>{inner}</button>;
+}
+
+// A tiny delivery rider on a scooter (facing right), with a VOX-violet delivery box and
+// speed lines. Pure SVG so it stays crisp and keyless — on theme for a gig-rider product.
+function RiderGlyph() {
+  return (
+    <svg width="60" height="40" viewBox="0 0 60 40" fill="none" aria-hidden="true">
+      {/* speed lines */}
+      <g stroke="rgba(255,255,255,0.5)" strokeWidth="1.6" strokeLinecap="round">
+        <line x1="0" y1="15" x2="7" y2="15" />
+        <line x1="2" y1="21" x2="10" y2="21" />
+      </g>
+      {/* delivery box */}
+      <rect x="12" y="11" width="11" height="10" rx="2" fill="#7C5CFF" stroke="#fff" strokeWidth="1.3" />
+      <line x1="17.5" y1="11" x2="17.5" y2="21" stroke="#fff" strokeWidth="0.8" opacity="0.6" />
+      {/* scooter deck → front shield */}
+      <path d="M18 30 L35 30 Q38 30 39 27 L43 18" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" fill="none" />
+      <path d="M43 18 L47 16.5" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" />
+      {/* rider: leg, torso, arm, helmet */}
+      <path d="M28 30 L30 23" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
+      <path d="M28 27 L32 17" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+      <path d="M32 18 L41 17" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" />
+      <circle cx="34" cy="11.5" r="4.4" fill="#fff" />
+      {/* wheels */}
+      <circle cx="19" cy="32" r="5.6" fill="#140E33" stroke="#fff" strokeWidth="2.2" />
+      <circle cx="19" cy="32" r="1.3" fill="#fff" />
+      <circle cx="43" cy="32" r="5.6" fill="#140E33" stroke="#fff" strokeWidth="2.2" />
+      <circle cx="43" cy="32" r="1.3" fill="#fff" />
+    </svg>
+  );
 }

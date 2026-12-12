@@ -109,3 +109,15 @@ body {
   60%  { transform: scale(2.2); opacity: 0; }
   100% { transform: scale(1);   opacity: 0; }
 }
+
+/* Landing delivery rider — scoots left → right across the hero road, then loops. */
+@keyframes voxride {
+  0%   { left: -76px; }
+  100% { left: calc(100% + 16px); }
+}
+
+/* Dashed road line scrolls under the rider to sell the motion. */
+@keyframes voxroad {
+  from { background-position: 0 0; }
+  to   { background-position: -28px 0; }
+}
