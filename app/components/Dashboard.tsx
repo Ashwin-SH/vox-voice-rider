@@ -13,6 +13,7 @@ import RequestCard from "./RequestCard";
 import DevPanel from "./DevPanel";
 import { useVoice } from "./useVoice";
 import { useLiveListen } from "./useLiveListen";
+import { useLiveListenVad } from "./useLiveListenVad";
 import { useRideSim } from "./useRideSim";
 import { PLATFORMS, PLATFORM_IDS, type PlatformId } from "./platforms";
 import { Card, Button, Stat, cn } from "./ui";
@@ -117,9 +118,12 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
   const netFailRef = useRef(false);
   const [platform, setPlatform] = useState<PlatformId>("rapido");
   const [handsFree, setHandsFree] = useState(true); // always-on listening while online (no tap, no wake word)
-  const [sttSupported, setSttSupported] = useState(false); // browser SpeechRecognition available
+  const [sttSupported, setSttSupported] = useState(false); // browser SpeechRecognition available (fallback path)
+  const [mediaCapable, setMediaCapable] = useState(false); // getUserMedia + AudioContext (our VAD pipeline)
   const [langPicked, setLangPicked] = useState(true); // true on SSR → modal shown after mount only
   const [liveStatus, setLiveStatus] = useState<"listening" | "error" | "stopped" | null>(null); // real hands-free mic state
+  const [vadDisabled, setVadDisabled] = useState(false); // our noise pipeline hit a fatal → revert to browser STT for the session
+  const micLevelRef = useRef(0); // live mic energy 0..1 for the bubble glow (ref: no re-render storm)
 
   const speech = useVoice();
   const busyRef = useRef(false);
@@ -233,6 +237,9 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
       /* ignore */
     }
     setSttSupported("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
+    setMediaCapable(
+      !!navigator.mediaDevices?.getUserMedia && ("AudioContext" in window || "webkitAudioContext" in window)
+    );
     try {
       if (localStorage.getItem("vox.handsFree") === "0") setHandsFree(false);
     } catch {
@@ -806,13 +813,29 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
   const toggleSimStt = useCallback(() => setSimStt((v) => { const n = !v; sttFailRef.current = n; return n; }), []);
   const toggleSimNet = useCallback(() => setSimNet((v) => { const n = !v; netFailRef.current = n; return n; }), []);
 
+  // Our noise-robust pipeline runs when a Sarvam key is present and the device can do
+  // getUserMedia + AudioContext — it does NOT need the browser speech engine (it is what
+  // we're replacing). The browser SpeechRecognition fallback runs otherwise, or if the
+  // VAD path hits a fatal (onFatal → vadDisabled). So hands-free works as long as EITHER
+  // path is available.
+  const useVadPath = hasSarvam && mediaCapable && !vadDisabled;
+  const voiceCapable = sttSupported || (hasSarvam && mediaCapable);
   // Always-on hands-free listening while online: the rider just speaks. Torn down
   // during a tap capture and whenever VOX is talking (half-duplex), so it never
-  // transcribes VOX's own voice. Falls back to tap-to-talk if unsupported/denied.
-  const liveActive = handsFree && sttSupported && sim.online && (voice === "idle" || voice === "confirm") && !speaking;
-  // Keyless hands-free listens in en-IN (romanized/Hinglish the rules understand);
-  // with a Sarvam key the model handles any script, so the picked language is used.
-  useLiveListen(liveActive, hasSarvam ? voiceLang : "en-IN", handleAmbient, wakeStopRef, setLiveStatus);
+  // transcribes VOX's own voice.
+  const liveActive = handsFree && voiceCapable && sim.online && (voice === "idle" || voice === "confirm") && !speaking;
+  //
+  // Two listeners, exactly ONE active at a time.
+  useLiveListenVad(
+    liveActive && useVadPath,
+    voiceLang,
+    handleAmbient,
+    wakeStopRef,
+    setLiveStatus,
+    (level) => { micLevelRef.current = level; },
+    () => setVadDisabled(true)
+  );
+  useLiveListen(liveActive && !useVadPath && sttSupported, hasSarvam ? voiceLang : "en-IN", handleAmbient, wakeStopRef, setLiveStatus);
   // Clear stale status when hands-free is turned off.
   useEffect(() => { if (!handsFree) setLiveStatus(null); }, [handsFree]);
 
@@ -1022,13 +1045,13 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
       )}
 
       {/* The embedded VOX button */}
-      <VoxBubble state={voice} onPress={handleVoice} feedback={feedback} speaking={speaking} disabled={voice === "processing"} handsFree={liveActive} />
+      <VoxBubble state={voice} onPress={handleVoice} feedback={feedback} speaking={speaking} disabled={voice === "processing"} handsFree={liveActive} levelRef={micLevelRef} reactive={liveActive && useVadPath} />
 
       {/* Bottom toolbar + dev/judge tools — in-flow (left: hands-free · right: trace),
           so nothing collides with the floating mic. Extra bottom space clears the bubble. */}
       <div className="px-3 pt-1 flex flex-col gap-2.5" style={{ paddingBottom: 104 }}>
         <div className="flex items-center gap-2">
-          {sttSupported && (() => {
+          {voiceCapable && (() => {
             const unavailable = handsFree && sim.online && (liveStatus === "error" || liveStatus === "stopped");
             const live = liveActive && liveStatus === "listening";
             const dot = !handsFree ? "var(--border)" : unavailable ? "var(--danger)" : live ? "var(--color-success)" : "var(--warn)";

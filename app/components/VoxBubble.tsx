@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState, type MutableRefObject } from "react";
+
 // VoiceState lives here now — VoxBubble is the only surface that renders it, and the
 // old VoxButton component was removed.
 export type VoiceState = "idle" | "listening" | "processing" | "speaking" | "blocked" | "confirm";
@@ -33,6 +35,8 @@ export default function VoxBubble({
   disabled,
   speaking,
   handsFree,
+  levelRef,
+  reactive,
 }: {
   state: VoiceState;
   onPress?: () => void;
@@ -40,9 +44,30 @@ export default function VoxBubble({
   disabled?: boolean;
   speaking?: boolean;
   handsFree?: boolean; // always-on listening is armed → show "just speak", not "tap"
+  levelRef?: MutableRefObject<number>; // live mic energy 0..1 (read via rAF, no prop churn)
+  reactive?: boolean; // hands-free VAD listening → let the ring breathe with the rider's voice
 }) {
   const s = STATES[state];
   const active = s.ring || speaking;
+
+  // Subtle "I can hear you" glow: the EXISTING ring breathes with live mic energy while
+  // hands-free is listening. Read from a ref via rAF so only this tiny component paints —
+  // the dashboard never re-renders. Nothing new is added to the layout.
+  const [lvl, setLvl] = useState(0);
+  useEffect(() => {
+    if (!reactive || !levelRef) { setLvl(0); return; }
+    let raf = 0;
+    let cur = 0;
+    const tick = () => {
+      const target = Math.max(0, Math.min(1, levelRef.current));
+      cur += (target - cur) * 0.3; // smooth, so it glides rather than jitters
+      setLvl((prev) => (Math.abs(prev - cur) > 0.02 ? cur : prev));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [reactive, levelRef]);
+  const glow = reactive ? `0 0 ${Math.round(6 + lvl * 26)}px ${s.color}${lvl > 0.04 ? "66" : "00"}` : null;
   // When hands-free is armed, idle means "I'm already listening" — not "tap me".
   const label = state === "idle" && handsFree ? "Listening — just speak" : s.label;
   return (
@@ -60,9 +85,10 @@ export default function VoxBubble({
         aria-label={`VOX voice control — ${label}`}
         style={{
           position: "relative", width: 66, height: 66, borderRadius: "50%", border: "none",
-          background: "var(--surface)", boxShadow: "var(--shadow)", cursor: disabled ? "default" : "pointer",
+          background: "var(--surface)", boxShadow: glow ? `var(--shadow), ${glow}` : "var(--shadow)", cursor: disabled ? "default" : "pointer",
           display: "grid", placeItems: "center",
           outline: `3px solid ${s.color}`, outlineOffset: -3,
+          transition: "box-shadow 90ms linear",
           animation: state === "listening" ? "voxpulse 1.1s ease-in-out infinite" : "none",
         }}
       >

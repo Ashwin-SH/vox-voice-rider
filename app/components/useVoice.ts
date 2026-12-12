@@ -176,7 +176,10 @@ export function useVoice() {
       }
 
       navigator.mediaDevices
-        .getUserMedia({ audio: true })
+        // Ask the browser/OS for its own noise suppression, echo cancellation and gain
+        // control — the cheapest, safest noise win. Plain booleans are advisory, so a
+        // device that lacks one simply ignores it (never a getUserMedia rejection).
+        .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } })
         .then((stream) => {
           const stopTracks = () => stream.getTracks().forEach((t) => t.stop());
           let rec: MediaRecorder;
