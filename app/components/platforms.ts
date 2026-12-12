@@ -13,13 +13,17 @@ export interface Platform {
   pickupLabel: string; // "Pickup" / "Restaurant"
   dropLabel: string; // "Drop" / "Customer"
   steps: string[]; // 6 labels aligned with the lifecycle STEPS keys
-  accent: string; // brand colour (becomes --accent across the app)
+  accent: string; // VOX violet — fixed across platforms (one identity)
   accentDim: string;
-  onAccent: string; // readable text on the accent colour
-  headerBg: string;
+  onAccent: string;
+  headerBg: string; // VOX Midnight chrome (dark), same for all platforms
   headerFg: string;
-  glow: string; // faint top-of-screen tint, so each skin feels distinct
+  brandDot: string; // the platform's own brand colour — used ONLY as a small label dot
+  glow: string;
 }
+
+// VOX Midnight identity is constant; the "platform" only changes copy + a small brand dot.
+const VOX = { accent: "#7C5CFF", accentDim: "#9D83FF", onAccent: "#FFFFFF", headerBg: "#16181F", headerFg: "#F4F5F7", glow: "rgba(124,92,255,0.18)" };
 
 export const PLATFORMS: Record<PlatformId, Platform> = {
   rapido: {
@@ -31,12 +35,8 @@ export const PLATFORMS: Record<PlatformId, Platform> = {
     pickupLabel: "Pickup",
     dropLabel: "Drop",
     steps: ["Accepted", "To pickup", "Passenger", "To drop", "Dropped", "Paid"],
-    accent: "#FFCD00",
-    accentDim: "#D9AD00",
-    onAccent: "#141414",
-    headerBg: "#141414",
-    headerFg: "#FFCD00",
-    glow: "rgba(255, 205, 0, 0.14)",
+    brandDot: "#FFCD00",
+    ...VOX,
   },
   zomato: {
     id: "zomato",
@@ -47,12 +47,8 @@ export const PLATFORMS: Record<PlatformId, Platform> = {
     pickupLabel: "Restaurant",
     dropLabel: "Customer",
     steps: ["Accepted", "To restaurant", "Picked up", "To customer", "Delivered", "Paid"],
-    accent: "#E23744",
-    accentDim: "#A3262F",
-    onAccent: "#FFFFFF",
-    headerBg: "#E23744",
-    headerFg: "#FFFFFF",
-    glow: "rgba(226, 55, 68, 0.13)",
+    brandDot: "#E23744",
+    ...VOX,
   },
 };
 

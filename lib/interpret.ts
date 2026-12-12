@@ -5,6 +5,7 @@ export interface Interpretation {
   amount?: number;
   isYes?: boolean; // answered "yes" to a read-back
   isNo?: boolean; // answered "no" to a read-back
+  isDefer?: boolean; // "not yet / still waiting / hold on" — WAIT, don't act
   transcript: string;
 }
 
@@ -29,8 +30,10 @@ const CUES: { intent: IntentType; words: string[] }[] = [
   { intent: "NEXT_ORDER", words: ["next order", "next", "agla order", "agla", "mundina", "aage", "another order", "new order", "ಮುಂದಿನ", "अगला", "अगला ऑर्डर", "அடுத்த", "తరువాత"] },
   { intent: "REPORT_HAZARD", words: ["hazard", "traffic", "jam", "road block", "raasta kharab", "pothole", "block hai", "accident ahead"] },
   { intent: "EMERGENCY", words: ["emergency", "help me", "sos", "bachao", "danger", "accident", "madad"] },
-  { intent: "REJECT_ORDER", words: ["reject", "decline", "skip", "not this one", "mat lo", "nahi chahiye", "chhod do", "chod do", "pass this", "don't want", "dont want", "reject maadi", "beda bidu", "ignore this", "ಬೇಡ", "ತಿರಸ್ಕರಿಸು", "ಬಿಡು", "नहीं चाहिए", "मत लो", "छोड़ दो", "रिजेक्ट", "வேண்டாம்", "వద్దు"] },
-  { intent: "CANCEL_RIDE", words: ["cancel ride", "cancel the ride", "cancel order", "ride cancel", "cancel maadi", "band karo", "cancel this", "ರೈಡ್ ಕ್ಯಾನ್ಸಲ್", "राइड कैंसिल", "कैंसिल करो"] },
+  { intent: "REJECT_ORDER", words: ["reject", "decline", "skip", "not this one", "not interested", "mat lo", "nahi chahiye", "chhod do", "chod do", "pass this", "don't want", "dont want", "reject maadi", "beda", "beda bidu", "bekilla", "bekaagilla", "mat karo", "ignore this",
+    // "reject" / "decline" spoken with an Indian accent, STT in native script.
+    "ರಿಜೆಕ್ಟ್", "ಜೆಕ್ಟ್", "ಡಿಕ್ಲೈನ್", "ಸ್ಕಿಪ್", "ಬೇಡ", "ತಿರಸ್ಕರಿಸು", "ಬಿಡು", "नहीं चाहिए", "मत लो", "छोड़ दो", "रिजेक्ट", "வேண்டாம்", "వద్దు"] },
+  { intent: "CANCEL_RIDE", words: ["cancel", "cancel ride", "cancel the ride", "cancel order", "ride cancel", "cancel maadi", "cancel idu", "band karo", "cancel this", "ಕ್ಯಾನ್ಸಲ್", "ಕ್ಯಾನ್ಸಲ್ ಮಾಡಿ", "ರೈಡ್ ಕ್ಯಾನ್ಸಲ್", "राइड कैंसिल", "कैंसिल करो", "कैंसिल"] },
   { intent: "ACCEPT_ORDER", words: ["accept", "le lo", "lelo", "le lenge", "haan le", "swikar", "howdu", "take it", "accept maadi", "accept karo", "order le", "yes take", "take this", "i'll take it",
     // Common speech-to-text mishears of "accept" (near-homophones) — in this rider
     // context these are always the accept command, never their literal meaning.
@@ -39,13 +42,36 @@ const CUES: { intent: IntentType; words: string[] }[] = [
     // (substring match, so "sikar"/"sweekar" already cover -is/-isu/-a suffixes).
     "sikar", "sikkar", "sweekar", "swikaar", "tagotini", "tagothini", "tagonti",
     // Native script: Kannada / Hindi / Tamil / Telugu accept + take.
-    "ಸ್ವೀಕರಿಸು", "ಸ್ವೀಕಾರ", "ಒಪ್ಪಿಕೊ", "ತಗೋ", "ತೆಗೆದುಕೊ", "स्वीकार", "ले लो", "ले लिया", "ஏற்றுக்கொள்", "எடுத்துக்கொள்", "అంగీకరించు", "తీసుకో"] },
+    "ಸ್ವೀಕರಿಸು", "ಸ್ವೀಕಾರ", "ಒಪ್ಪಿಕೊ", "ತಗೋ", "ತೆಗೆದುಕೊ", "स्वीकार", "ले लो", "ले लिया", "ஏற்றுக்கொள்", "எடுத்துக்கொள்", "అంగీకరించు", "తీసుకో",
+    // The ENGLISH word "accept" spoken with an Indian accent — STT writes it in the
+    // rider's script (ರೈಡ್ ಅಕ್ಸೆಪ್ಟ್ ಮಾಡಿ, एक्सेप्ट करो…). Match the invariant core
+    // cluster ("ksept"/"sept") so the leading vowel (ಅ/ಎ/ಆ, अ/ए) doesn't matter.
+    "ಕ್ಸೆಪ್ಟ", "ಯಾಕ್ಸೆಪ್ಟ", "क्सेप्ट", "யாக்செப்ட", "அக்செப்ட", "క్సెప్ట", "యాక్సెప్ట"] },
 ];
 
 const YES = ["yes", "yeah", "yep", "haan", "haa", "ok", "okay", "sari", "howdu", "theek", "confirm", "record it", "correct", "right", "ho gaya",
   "ಹೌದು", "ಸರಿ", "हाँ", "ठीक है", "सही", "ஆம்", "சரி", "అవును", "సరే"];
 const NO = ["no", "nahi", "beda", "cancel", "stop", "galat", "wrong", "mat karo",
   "ಇಲ್ಲ", "ಬೇಡ", "नहीं", "ना", "இல்லை", "வேண்டாம்", "కాదు", "వద్దు"];
+
+// DEFER — "not yet / still waiting / hold on / give me a minute". The rider is asking
+// VOX to WAIT, not to act. This is checked BEFORE every command cue, so a phrase like
+// "not yet, waiting for pickup" never fires pickup just because the word "pickup" is in
+// it. It's distinct from NO (a flat decline): defer means "stay on this step and wait".
+// NOTE: punctuation is stripped before matching, so apostrophes are gone ("haven't"
+// becomes "haven t") — use the stem "haven". Keep markers SPECIFIC to "not ready yet";
+// a bare generic "wait" word (e.g. Kannada "ಇರಿ") collides with completed commands in
+// a longer utterance ("wait, okay, delivered"), so those are deliberately left out.
+const DEFER = [
+  "not yet", "not done", "not reached", "not received", "not collected", "not there", "not now",
+  "haven", "have not", "still waiting", "waiting", "wait a", "hold on",
+  "one minute", "give me a minute", "two minutes", "in a bit",
+  "abhi nahi", "nahi abhi", "abhi tak nahi", "ek minute", "thoda ruko", "nahi hua",
+  "innu agilla", "innu illa", "aagilla", "innu baaki",
+  "ಇನ್ನೂ ಆಗಿಲ್ಲ", "ಇನ್ನೂ ಇಲ್ಲ", "ಆಗಿಲ್ಲ", "ಇನ್ನೂ ಬಾಕಿ",
+  "अभी नहीं", "अभी तक नहीं", "नहीं हुआ", "थोड़ा रुको",
+  "இன்னும்", "ఇంకా", "ఇంకా రాలేదు",
+];
 
 // Whole-word match (t is space-padded) so short tokens like "ok" don't fire on "broke".
 const hasWord = (t: string, words: string[]) => words.some((w) => t.includes(` ${w} `));
@@ -99,6 +125,10 @@ export function interpret(transcript: string, ctx: { awaitingConfirm?: boolean }
   // ("ಸ್ವೀಕರಿಸು" → "ಸ ವ ಕರ ಸ") and never match. This is why native script failed.
   const t = ` ${transcript.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim()} `;
 
+  // DEFER wins over everything: "not yet / still waiting" must never fire a command,
+  // and in a read-back it means "keep waiting", not yes/no. Checked first, in any state.
+  if (hasWord(t, DEFER)) return { intent: "UNKNOWN", isDefer: true, transcript };
+
   if (ctx.awaitingConfirm) {
     if (hasWord(t, NO)) return { intent: "UNKNOWN", isNo: true, transcript };
     if (hasWord(t, YES)) return { intent: "RECORD_CASH", isYes: true, amount: extractAmount(t), transcript };
@@ -138,4 +168,19 @@ export function likelyActions(status?: string): IntentType[] {
 export function isTerseConfirm(transcript: string): boolean {
   const words = transcript.trim().split(/\s+/).filter(Boolean);
   return words.length > 0 && words.length <= 2;
+}
+
+// A short, unambiguous yes/no answer (any of the supported languages). Returns "no"
+// when a negation is present (checked FIRST, so "no" is never read as "yes"), "yes"
+// for a clear affirmation, else null. Deterministic — used to decide a read-back
+// answer ourselves instead of trusting the LLM, which has mapped a bare "no" back to
+// the pending action. Terse (≤3 words) so a "no" buried in a long sentence to the
+// customer doesn't accidentally cancel.
+export function terseAnswer(transcript: string): "yes" | "no" | null {
+  const t = ` ${transcript.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim()} `;
+  const words = t.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 3) return null;
+  if (hasWord(t, NO)) return "no";
+  if (hasWord(t, YES)) return "yes";
+  return null;
 }

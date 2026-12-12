@@ -9,11 +9,11 @@ export type VoiceState = "idle" | "listening" | "processing" | "speaking" | "blo
 // "VOX lives on top of your rider app" surface.
 const STATES: Record<VoiceState, { label: string; color: string; ring: boolean }> = {
   idle:       { label: "Tap to speak",        color: "var(--accent)", ring: false },
-  listening:  { label: "Listening…",        color: "#2563eb",       ring: true },
-  processing: { label: "Thinking…",          color: "#e67700",       ring: true },
-  speaking:   { label: "VOX",                 color: "#15a34a",       ring: true },
+  listening:  { label: "Listening…",        color: "#4C58FF",       ring: true },
+  processing: { label: "Thinking…",          color: "#D16E00",       ring: true },
+  speaking:   { label: "VOX",                 color: "#05944F",       ring: true },
   blocked:    { label: "Hmm",                 color: "var(--danger)", ring: false },
-  confirm:    { label: "Confirm?",            color: "#e67700",       ring: true },
+  confirm:    { label: "Confirm?",            color: "#D16E00",       ring: true },
 };
 
 function MicIcon({ color }: { color: string }) {
@@ -46,7 +46,7 @@ export default function VoxBubble({
   // When hands-free is armed, idle means "I'm already listening" — not "tap me".
   const label = state === "idle" && handsFree ? "Listening — just speak" : s.label;
   return (
-    <div style={{ position: "fixed", right: 16, bottom: 18, zIndex: 60, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10, maxWidth: "calc(100vw - 32px)" }}>
+    <div style={{ position: "fixed", right: "max(16px, calc(50vw - 204px))", bottom: 18, zIndex: 60, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10, maxWidth: "min(calc(100vw - 32px), 408px)" }}>
       {feedback ? (
         <div style={{ maxWidth: 280, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 16, padding: "10px 14px", boxShadow: "var(--shadow)", animation: "voxrise 160ms ease" }}>
           <div style={{ fontSize: 10, fontWeight: 800, color: s.color, textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</div>

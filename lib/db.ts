@@ -95,6 +95,33 @@ export async function ensureSchema(): Promise<void> {
           created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         CREATE INDEX IF NOT EXISTS idx_events_order ON task_events(order_id);
+        -- Multi-tenant Trust Engine (lib/manifest.ts): one live session per tenant,
+        -- plus an append-only audit trail of every voice decision. Kept separate
+        -- from the rider tables so the flagship app is untouched.
+        CREATE TABLE IF NOT EXISTS tenant_sessions (
+          tenant      TEXT PRIMARY KEY,
+          state       TEXT NOT NULL,
+          data        JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS tenant_events (
+          id          BIGSERIAL PRIMARY KEY,
+          tenant      TEXT NOT NULL,
+          action      TEXT NOT NULL,
+          validation  TEXT NOT NULL,
+          payload     JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_tenant_events_tenant ON tenant_events(tenant);
+        -- Each company's admin-saved configuration (branding + which commands are
+        -- enabled + their tuned rules). The engine builds a tenant's manifest from
+        -- this. Seeded lazily from factory defaults on first read.
+        CREATE TABLE IF NOT EXISTS tenant_configs (
+          tenant      TEXT PRIMARY KEY,
+          config      JSONB NOT NULL,
+          updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
       `);
       // Idempotent migrations for PRE-EXISTING volumes: CREATE TABLE IF NOT EXISTS
       // won't add a new column or constraint to a table that already exists.

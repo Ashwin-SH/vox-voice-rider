@@ -96,6 +96,34 @@ change is a compare-and-swap write in PostgreSQL (`lib/engine.ts`). Voice can re
 tap; it can never replace the proof. The same engine validates voice **and** manual
 actions.
 
+## Multi-tenant SaaS — Admin (`/admin`) + Driver (`/drive`)
+
+The rider app is VOX's flagship **vertical**. The same trust engine is a **product**:
+each company (tenant) has an **admin** who sets up VOX for *their* drivers, and the
+engine runs whatever they saved. Two tenants ship — **Rapido** and **Uber**.
+
+- **`/admin`** — the admin settings page. Pick a company, then (with toggles and
+  sliders, no code) set branding, turn voice commands on/off, and tune each rule:
+  geofence metres, cash cap, "require a spoken yes", "must match the fare",
+  confidence floor. **Save** writes the config to the database.
+- **`/drive`** — the driver preview. Tap the mic and speak (or type); VOX runs only
+  the commands that company's admin enabled, with their rules, and speaks the
+  decision back. Switch company to see each admin's setup live.
+
+The two admins ship **different** setups, proving multi-tenancy: Rapido = cash on
+(₹2000 cap, must match fare), 100 m geofence, no accept-confirm. Uber = cashless
+(cash command off), 150 m geofence, confirm-on-accept. Change a rule in `/admin`,
+save, and the driver's behaviour changes immediately — e.g. tightening the pickup
+geofence blocks a driver who was previously in range.
+
+**How it works:** VOX ships a fixed **command library** (the "framework",
+`lib/tenantConfig.ts`); each admin's choices are saved as a per-tenant config row
+(`tenant_configs`). `buildManifest(config)` turns that into a manifest the generic
+engine (`lib/manifest.ts`) runs — so one engine, different logic per company. Voice
+reuses the same hook as the flagship app (Sarvam when keyed, browser when keyless).
+Served by `/api/vox` (driver commands) and `/api/tenant-config` (admin settings),
+with a live session + append-only audit trail per tenant.
+
 ## What's genuinely functional vs simulated
 
 **Functional (real):**

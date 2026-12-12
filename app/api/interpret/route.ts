@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { jsonError } from "@/lib/http";
-import { interpret, extractAmount, likelyActions, type Interpretation } from "@/lib/interpret";
+import { interpret, extractAmount, likelyActions, terseAnswer, type Interpretation } from "@/lib/interpret";
 import type { IntentType } from "@/lib/intents";
 
 export const runtime = "nodejs";
@@ -55,19 +55,50 @@ export async function POST(request: Request) {
     : [];
 
   const rules = interpret(transcript, { awaitingConfirm: body.awaitingConfirm });
+  // A plain pass (no confirm bias) tells us whether an actual COMMAND keyword is
+  // present in the phrase. This drives two things: `keyword` (acted on even when STT
+  // confidence is low — a command buried in background chatter must still fire), and
+  // the "bare no" guard below (a negation with no command never triggers an action).
+  const plain = body.awaitingConfirm ? interpret(transcript) : rules;
+  const keyword = plain.intent !== "UNKNOWN";
+  const answer = terseAnswer(transcript);
+
+  // (0) DEFER — "not yet / still waiting / hold on" — beats everything and never acts.
+  // Decided by rules, model never consulted, in or out of a read-back.
+  if (rules.isDefer) {
+    return NextResponse.json({ intent: "UNKNOWN", isDefer: true, keyword: false, source: "defer", transcript });
+  }
+  // (1) A yes/no read-back is DECIDED BY RULES, never the model. The LLM has mapped a
+  // bare "no" back onto the pending action; rules check NO before YES, so "no" (or any
+  // non-yes) can never be read as a confirmation. This is the cash-confirm fix.
+  if (body.awaitingConfirm && (rules.isNo || rules.isYes)) {
+    return NextResponse.json({ ...rules, keyword, source: "confirm-rule", transcript });
+  }
+  // (2) A clear, terse "no" that carries NO command never executes anything — in any
+  // state. Stops "no" at the drop (or anywhere) from being mapped to the likely action.
+  if (answer === "no" && !keyword) {
+    return NextResponse.json({ intent: "UNKNOWN", amount: 0, isNo: true, keyword: false, source: "answer-no", transcript });
+  }
+
   const sarvam = process.env.SARVAM_API_KEY?.trim();
   const gemini = process.env.GEMINI_API_KEY?.trim();
 
   // Fast path: a clearly-keyworded, unambiguous intent → skip the LLM round-trip.
   // (Only matters when a model is configured; keyless already returns rules.)
   if ((sarvam || gemini) && !body.awaitingConfirm && FAST_INTENTS.has(rules.intent)) {
-    return NextResponse.json({ ...rules, source: "rules-fast", transcript });
+    return NextResponse.json({ ...rules, keyword, source: "rules-fast", transcript });
   }
+
+  // If the model whiffs (UNKNOWN) but a command keyword IS present in the phrase,
+  // fall back to the rule intent rather than asking the rider to repeat — the whole
+  // point of issue 4: "if the correct text is included in the phrase, consider it."
+  const orRules = (m: Interpretation): Interpretation =>
+    m.intent === "UNKNOWN" && keyword && !m.isDefer ? { ...plain, isYes: m.isYes, isNo: m.isNo } : m;
 
   if (sarvam) {
     try {
       const s = await interpretWithSarvam(transcript, body, sarvam);
-      if (s) return NextResponse.json({ ...s, source: "sarvam", transcript });
+      if (s) return NextResponse.json({ ...orRules(s), keyword, source: "sarvam", transcript });
     } catch (e) {
       console.error("[interpret] sarvam failed, trying next:", e);
     }
@@ -75,12 +106,12 @@ export async function POST(request: Request) {
   if (gemini) {
     try {
       const g = await interpretWithGemini(transcript, body, gemini);
-      if (g) return NextResponse.json({ ...g, source: "gemini", transcript });
+      if (g) return NextResponse.json({ ...orRules(g), keyword, source: "gemini", transcript });
     } catch (e) {
       console.error("[interpret] gemini failed, falling back to rules:", e);
     }
   }
-  return NextResponse.json({ ...rules, source: "rules", transcript });
+  return NextResponse.json({ ...rules, keyword, source: "rules", transcript });
 }
 
 // Recent conversation as a short text block, so the model can resolve context
@@ -98,7 +129,8 @@ Intents: ${JSON.stringify(INTENTS)}.
 Guidance: GO_ONLINE = the rider wants to start receiving rides ("go online", "start"). ACCEPT_ORDER / REJECT_ORDER = take or decline the current ride request. QUERY_EARNINGS = asking how much they've earned/made. QUERY_DISTANCE = asking how far the pickup or drop is. CANCEL_RIDE = cancel the current request.
 Use the recent conversation (if given) to resolve context — follow-ups, pronouns ("call them", "how far now"), and corrections ("no, I meant…"). Riders speak casually and don't use fixed keywords; infer intent from meaning and the current ride state.
 For cash, extract the rupee amount as a number. If the rider is answering a yes/no confirmation, set isYes or isNo.
-Reply with ONLY compact JSON: {"intent":"...","amount":<number>,"isYes":<bool>,"isNo":<bool>}. Omit fields that don't apply. Use UNKNOWN if genuinely unclear.`;
+If the rider is saying they are NOT ready yet — "not yet", "still waiting", "hold on", "haven't collected/picked up/delivered", "give me a minute" — set isDefer:true and intent UNKNOWN. Defer means WAIT; it is NOT a yes, a no, or a command.
+Reply with ONLY compact JSON: {"intent":"...","amount":<number>,"isYes":<bool>,"isNo":<bool>,"isDefer":<bool>}. Omit fields that don't apply. Use UNKNOWN if genuinely unclear.`;
 
 function ctxLine(body: Body): string {
   const likely = likelyActions(body.status);
@@ -112,7 +144,7 @@ function parseModelJson(text: string, transcript: string): Interpretation {
   const intent = (INTENTS.includes(parsed.intent as IntentType) ? parsed.intent : "UNKNOWN") as IntentType;
   const amount =
     typeof parsed.amount === "number" && Number.isFinite(parsed.amount) ? Math.round(parsed.amount) : extractAmount(transcript);
-  return { intent, amount, isYes: parsed.isYes === true, isNo: parsed.isNo === true, transcript };
+  return { intent, amount, isYes: parsed.isYes === true, isNo: parsed.isNo === true, isDefer: parsed.isDefer === true, transcript };
 }
 
 async function withTimeout<T>(fn: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {

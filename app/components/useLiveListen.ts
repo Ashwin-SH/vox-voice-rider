@@ -72,7 +72,10 @@ export function useLiveListen(
       r.continuous = true;
       r.interimResults = true; // snappier endpointing; we only ACT on finals
       r.maxAlternatives = 1;
-      r.onstart = () => report("listening"); // the browser is actually capturing now
+      r.onstart = () => {
+        consecutiveErrors = 0; // capture started → backend is healthy; clear the backoff
+        report("listening");
+      };
       r.onresult = (e: SpeechRecognitionEvent) => {
         consecutiveErrors = 0; // a result means the backend is working
         for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -104,18 +107,20 @@ export function useLiveListen(
         // silence between commands. Don't count these or a quiet stretch would trip
         // the backoff and silently kill hands-free.
         if (ev.error === "no-speech" || ev.error === "aborted") return;
+        // A transient backend error (network / audio-capture). These come in bursts
+        // exactly when the mic re-arms right after VOX speaks several lines in a row
+        // (ride-end: deliver → "collect cash?" → "recorded"). NEVER permanently stop
+        // on these — just back off and keep recovering. onend does the restart.
         report("error");
         consecutiveErrors += 1;
-        if (consecutiveErrors >= 4) {
-          stopped = true;
-          report("stopped");
-        }
       };
       r.onend = () => {
         // Only the CURRENT session restarts; a stale session's onend is ignored, so
-        // there's no runaway/overlapping restart loop. A short gap keeps CPU sane.
+        // there's no runaway/overlapping restart loop. After errors, back off a little
+        // (capped) but ALWAYS retry — only a real permission denial stops for good.
         if (rec === r && !stopped && !fired && !document.hidden) {
-          restartTimer = setTimeout(start, 150); // re-arm quickly so the rider isn't left waiting after VOX finishes
+          const delay = consecutiveErrors > 0 ? Math.min(3000, 400 * consecutiveErrors) : 150;
+          restartTimer = setTimeout(start, delay); // re-arm so the rider isn't left waiting after VOX finishes
         }
       };
       try {

@@ -6,7 +6,7 @@ import { CONFIDENCE_FLOOR, CLIENT_INTENTS, type Decision, type IntentType } from
 import { isTerseConfirm } from "@/lib/interpret";
 import { type VoiceState } from "./VoxBubble";
 import VoxBubble from "./VoxBubble";
-import LanguageModal from "./LanguageModal";
+import Landing from "./Landing";
 import DecisionPanel, { type Metrics, type TraceEntry } from "./DecisionPanel";
 import RideMap from "./RideMap";
 import RequestCard from "./RequestCard";
@@ -15,6 +15,8 @@ import { useVoice } from "./useVoice";
 import { useLiveListen } from "./useLiveListen";
 import { useRideSim } from "./useRideSim";
 import { PLATFORMS, PLATFORM_IDS, type PlatformId } from "./platforms";
+import { Card, Button, Stat, cn } from "./ui";
+import { Mic, ShieldAlert, AlertTriangle, X } from "lucide-react";
 
 const PLATFORM_KEY = "vox.platform";
 
@@ -98,7 +100,7 @@ interface Props {
   voiceProvider: string;
 }
 
-export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props) {
+export default function Dashboard({ hasGemini, hasSarvam }: Props) {
   const [order, setOrder] = useState<Order | null>(null);
   const [voice, setVoice] = useState<VoiceState>("idle");
   const [feedback, setFeedback] = useState<string>("Go online to start receiving rides.");
@@ -377,7 +379,9 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
         body.riderLng = r.lng;
       }
       if (kind === "cash") {
-        body.amount = opts?.amount ?? order?.cod_amount ?? 0;
+        // Default to THIS ride's fare (the in-flight order), not the last `order`
+        // state which can lag a step behind. The engine still validates it.
+        body.amount = opts?.amount ?? activeOrder?.cod_amount ?? order?.cod_amount ?? 0;
         if (opts?.confirmed) body.confirmed = true;
       }
       try {
@@ -407,7 +411,14 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
         pushTrace({ source: opts?.source ?? "voice", transcript: opts?.transcript, intent, language: dec?.language ?? opts?.language, confidence: dec?.confidence, decision: dec, latencyMs: typeof d.latencyMs === "number" ? d.latencyMs : undefined });
         setFeedback(dec?.feedback ?? "");
         if (dec?.validation === "CONFIRM_REQUIRED") {
-          setPendingConfirm({ intent, amount: order?.cod_amount ?? 0, orderId: opts?.orderId });
+          // Use the ENGINE's amount (what it actually validated this order against) —
+          // it's authoritative and per-order, so the chip/read-back never drift to a
+          // stale fare. Fall back to the in-flight ride's fare only if absent.
+          setPendingConfirm({
+            intent,
+            amount: typeof dec.amount === "number" ? dec.amount : activeOrder?.cod_amount ?? order?.cod_amount ?? 0,
+            orderId: opts?.orderId ?? activeOrder?.id,
+          });
           if (resetTimer.current) clearTimeout(resetTimer.current);
           setVoice("confirm");
           return { validation: "CONFIRM_REQUIRED", feedback: dec?.feedback };
@@ -453,7 +464,9 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
 
   const cancelConfirm = useCallback(() => {
     setPendingConfirm(null);
-    setFeedback("Cancelled.");
+    // "No" means the amount was wrong — don't just drop it; re-ask so the rider can
+    // say the right figure. The delivery stays complete; only the cash is unrecorded.
+    setFeedback("Okay — tell me the correct amount collected.");
     setVoice("idle");
   }, []);
 
@@ -501,7 +514,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       setVoice("processing");
       setFeedback(`“${transcript}”`);
 
-      let r: { intent?: string; amount?: number; isYes?: boolean; isNo?: boolean };
+      let r: { intent?: string; amount?: number; isYes?: boolean; isNo?: boolean; keyword?: boolean; isDefer?: boolean };
       // Record the rider's line in order BEFORE the model round-trip: a VOX line that
       // fires during the ~1.5s call would otherwise land in history ahead of the
       // utterance that preceded it. Send the pre-push snapshot so the current line
@@ -523,11 +536,37 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
         return;
       }
 
+      // A deterministic command keyword in the phrase is trusted even when STT
+      // confidence is low — a rider saying "pickup done" amid two people talking
+      // nearby must still fire. Treat it as certain so neither the gate below nor the
+      // engine's own floor rejects it. (Non-keyword intents keep the raw confidence.)
+      const effConf = r.keyword === true ? 1 : confidence;
+
+      // "Not yet / still waiting / hold on" → the rider wants VOX to WAIT, not act.
+      // Stay on the current step, acknowledge once, KEEP any pending read-back alive,
+      // then go quiet. This is what makes the flow conversational instead of a form.
+      if (r.isDefer) {
+        const st = activeOrder?.status;
+        const msg = pendingConfirm
+          ? "Okay — say yes once you've collected the cash."
+          : st === "ACCEPTED" || st === "NAVIGATING_PICKUP"
+            ? "Okay, I'll wait. Say “picked up” when you have the parcel."
+            : st === "PICKED_UP" || st === "NAVIGATING_DROP"
+              ? "Okay. Say “delivered” when you've handed it over."
+              : st === "DELIVERED"
+                ? "No problem. Say “cash received” or “yes” once the customer pays."
+                : "Okay, I'll wait — just tell me when you're ready.";
+        setFeedback(msg);
+        if (!ambient) void sp(msg);
+        setVoice(pendingConfirm ? "confirm" : "idle"); // keep the read-back armed
+        return;
+      }
+
       // Answering a cash read-back.
       if (pendingConfirm) {
         if (r.isNo) {
           cancelConfirm();
-          void sp("Cancelled.");
+          void sp("Okay. Please tell me the correct amount collected.");
           return;
         }
         if (r.isYes) {
@@ -550,9 +589,33 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
         return;
       }
 
+      // A clear "no" outside a read-back, read in context:
+      //  • a request on offer  → decline it ("no" / "no thanks" to a ride is a reject)
+      //  • just delivered      → the rider hasn't collected cash yet → wait for it
+      //  • anything else        → acknowledge and stay put (never advance on a "no")
+      if (r.isNo) {
+        const off = simRef.current.offer;
+        if (off) {
+          const res = await send("REJECT_ORDER", undefined, { orderId: off.id, confidence: effConf, transcript, language });
+          if (res?.validation === "PASSED") simRef.current.rejectOffer();
+          void sp(res?.feedback ?? "Request declined. Finding your next ride.");
+          return;
+        }
+        if (activeOrder?.status === "DELIVERED") {
+          setFeedback("No problem. Say “cash received” or “yes” once the customer pays.");
+          if (!ambient) void sp("No problem. Say cash received once the customer pays.");
+          setVoice("idle");
+          return;
+        }
+        setFeedback("Okay.");
+        if (!ambient) void sp("Okay.");
+        setVoice("idle");
+        return;
+      }
+
       // Low confidence or genuinely unclear → ask again, never act. Logged to the
       // trace as a real NOOP/CLARIFY decision (this is the misheard-recovery proof).
-      if (!r.intent || r.intent === "UNKNOWN" || confidence < CONFIDENCE_FLOOR) {
+      if (!r.intent || r.intent === "UNKNOWN" || effConf < CONFIDENCE_FLOOR) {
         // Hands-free hears everything — a rider talking to a customer, a horn, the
         // radio. When it isn't a command, stay silent and keep listening; don't nag
         // or flood the trace with noise. (A deliberate tap still gets a clarify.)
@@ -613,7 +676,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
           flash("blocked", 1500);
           return;
         }
-        const res = await send("ACCEPT_ORDER", undefined, { orderId: s.offer.id, confidence, transcript, language });
+        const res = await send("ACCEPT_ORDER", undefined, { orderId: s.offer.id, confidence: effConf, transcript, language });
         void sp(res?.feedback ?? "");
         return;
       }
@@ -624,7 +687,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
           flash("blocked", 1500);
           return;
         }
-        const res = await send("REJECT_ORDER", undefined, { orderId: s.offer.id, confidence, transcript, language });
+        const res = await send("REJECT_ORDER", undefined, { orderId: s.offer.id, confidence: effConf, transcript, language });
         if (res?.validation === "PASSED") s.rejectOffer(); // keep the offer if the engine didn't log it
         void sp(res?.feedback ?? "Finding your next ride.");
         return;
@@ -633,7 +696,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       // Everything else runs against the active ride through the engine.
       const kind = intent === "MARK_DELIVERED" || intent === "MARK_PICKED_UP" ? "geo" : intent === "RECORD_CASH" ? "cash" : undefined;
       const opts: { amount?: number; confidence?: number; transcript?: string; orderId?: string; language?: string } = {
-        confidence, transcript, orderId: activeOrder?.id, language,
+        confidence: effConf, transcript, orderId: activeOrder?.id, language,
       };
       if (intent === "RECORD_CASH" && typeof r.amount === "number") opts.amount = r.amount;
       const res = await send(intent, kind, opts);
@@ -769,20 +832,28 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
   const drop: GeoPoint | null = activeOrder ? { lat: activeOrder.drop_lat, lng: activeOrder.drop_lng } : null;
 
   return (
-    <main style={{ maxWidth: 440, margin: "0 auto", minHeight: "100dvh", display: "flex", flexDirection: "column", background: "var(--bg)", position: "relative" }}>
-      {!langPicked && <LanguageModal onPick={handlePickLang} />}
+    <div className="min-h-[100dvh] flex justify-center" style={{ background: "#07070A" }}>
+    <main className="w-full max-w-[440px] min-h-[100dvh] flex flex-col relative shadow-vox-lg" style={{ background: "var(--bg)" }}>
+      {!langPicked && <Landing onEnter={handlePickLang} />}
 
-      {/* Host chrome — the rider app VOX is running on top of */}
-      <header style={{ background: plat.headerBg, color: plat.headerFg, padding: "10px 14px", display: "flex", alignItems: "center", gap: 8 }}>
-        <div style={{ fontSize: 20, fontWeight: 900, letterSpacing: -0.5, lineHeight: 1 }}>{plat.name}</div>
-        <span style={{ fontSize: 10, fontWeight: 700, opacity: 0.85, border: "1px solid currentColor", borderRadius: 999, padding: "1px 7px" }}>{plat.role}</span>
-        <div style={{ flex: 1 }} />
-        <div style={{ display: "flex", gap: 4 }} role="tablist" aria-label="Platform">
+      {/* VOX is the brand; the host platform is a small 'running on' label. */}
+      <header className="flex items-center gap-2.5 px-4 py-3 bg-paper border-b border-line">
+        <span className="inline-flex items-center gap-1.5 text-[17px] font-black tracking-tight text-ink">
+          <span className="grid place-items-center h-6 w-6 rounded-lg bg-primary-500 text-white"><Mic size={14} strokeWidth={2.5} /></span>
+          VOX
+        </span>
+        <span className="text-[11px] text-ink-400 font-medium inline-flex items-center gap-1.5">
+          on <span className="font-semibold text-ink-600">{plat.name}</span>
+          <span className="w-1.5 h-1.5 rounded-full" style={{ background: plat.brandDot }} />
+        </span>
+        <div className="flex-1" />
+        <div className="flex gap-0.5 bg-paper-2 rounded-full p-0.5" role="tablist" aria-label="Platform">
           {PLATFORM_IDS.map((id) => {
             const on = id === platform;
             return (
               <button key={id} role="tab" aria-selected={on} onClick={() => switchPlatform(id)}
-                style={{ padding: "4px 10px", borderRadius: 999, border: "none", cursor: "pointer", fontSize: 11, fontWeight: 800, background: on ? plat.headerFg : "transparent", color: on ? plat.headerBg : plat.headerFg, opacity: on ? 1 : 0.75 }}>
+                className={cn("px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors",
+                  on ? "bg-primary-500 text-white" : "text-ink-400 hover:text-ink")}>
                 {PLATFORMS[id].name}
               </button>
             );
@@ -791,7 +862,7 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
       </header>
 
       {/* Rider status strip */}
-      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", background: "var(--surface)", borderBottom: "1px solid var(--border)" }}>
+      <div className="flex items-center gap-2.5 px-3.5 py-2 bg-paper border-b border-line">
         <button
           onClick={() => {
             if (sim.online) {
@@ -806,174 +877,169 @@ export default function Dashboard({ hasGemini, hasSarvam, voiceProvider }: Props
               sim.goOnline();
             }
           }}
-          style={{ padding: "6px 12px", borderRadius: 999, cursor: "pointer", fontSize: 12, fontWeight: 800, background: sim.online ? "#15a34a" : "var(--surface-2)", color: sim.online ? "#fff" : "var(--text)", border: sim.online ? "none" : "1px solid var(--border)" }}>
+          className={cn("px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer transition-colors",
+            sim.online ? "bg-success text-white" : "bg-canvas text-ink border border-line")}>
           {sim.online ? (connected ? "● Online" : "● Offline") : "Go Online"}
         </button>
-        <div style={{ flex: 1 }} />
+        <div className="flex-1" />
         <Stat label="Earnings" value={`₹${sim.earnings}`} accent />
         <Stat label="Rides" value={`${sim.rides}`} />
         <Stat label="Rating" value="4.9★" />
       </div>
 
       {!hasSarvam && (
-        <div style={{ fontSize: 11, color: "#8a5a00", background: "#fff7e6", borderBottom: "1px solid var(--border)", padding: "6px 14px" }}>
+        <div className="text-[11px] text-warn bg-warn/10 border-b border-line px-3.5 py-1.5">
           {!hasGemini && <strong>🔑 Demo mode (keyless). </strong>}Add SARVAM_API_KEY for the natural voice.
         </div>
       )}
 
       {safety && (
-        <div role="alert" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", background: safety.type === "EMERGENCY" ? "rgba(226,55,68,0.12)" : "rgba(230,119,0,0.12)", borderBottom: `2px solid ${safety.type === "EMERGENCY" ? "var(--danger)" : "var(--warn)"}`, animation: safety.type === "EMERGENCY" ? "voxblink 1s ease-in-out infinite" : "voxrise 200ms ease" }}>
-          <span style={{ fontSize: 20 }}>{safety.type === "EMERGENCY" ? "🆘" : "⚠️"}</span>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: safety.type === "EMERGENCY" ? "var(--danger)" : "var(--warn)" }}>{safety.type === "EMERGENCY" ? "Emergency alert sent" : "Road hazard reported"}</div>
-            <div style={{ fontSize: 11, color: "var(--muted)" }}>Simulated for demo</div>
+        <div role="alert" className="flex items-center gap-2.5 px-3.5 py-2.5"
+          style={{ background: safety.type === "EMERGENCY" ? "rgba(225,25,0,0.10)" : "rgba(209,110,0,0.10)", borderBottom: `2px solid ${safety.type === "EMERGENCY" ? "var(--danger)" : "var(--warn)"}`, animation: safety.type === "EMERGENCY" ? "voxblink 1s ease-in-out infinite" : "voxrise 200ms ease" }}>
+          {safety.type === "EMERGENCY" ? <ShieldAlert size={20} className="text-danger" /> : <AlertTriangle size={20} className="text-warn" />}
+          <div className="flex-1">
+            <div className={cn("text-[13px] font-extrabold", safety.type === "EMERGENCY" ? "text-danger" : "text-warn")}>{safety.type === "EMERGENCY" ? "Emergency alert sent" : "Road hazard reported"}</div>
+            <div className="text-[11px] text-ink-400">Simulated for demo</div>
           </div>
-          <button onClick={() => setSafety(null)} aria-label="Dismiss" style={{ background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 8, padding: "4px 10px", cursor: "pointer" }}>✕</button>
+          <button onClick={() => setSafety(null)} aria-label="Dismiss" className="grid place-items-center h-8 w-8 rounded-lg bg-canvas border border-line cursor-pointer text-ink-600"><X size={14} /></button>
         </div>
       )}
 
       {/* Content cards */}
-      <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+      <div className="p-3 flex flex-col gap-2.5">
         {activeOrder && sim.navTarget && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, background: "var(--surface)", borderRadius: 14, padding: "10px 12px", boxShadow: "var(--shadow)" }}>
-            <span style={{ fontSize: 20 }}>🧭</span>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>{sim.moving ? "Navigating to" : "Arrived at"} {sim.navTarget === "pickup" ? activeOrder.pickup_name : activeOrder.drop_name}</div>
-              <div style={{ fontSize: 11, color: "var(--muted)" }}>{sim.distanceToTargetM != null ? (sim.distanceToTargetM >= 1000 ? (sim.distanceToTargetM / 1000).toFixed(1) + " km" : sim.distanceToTargetM + " m") : "—"}{sim.etaMin ? ` · ~${sim.etaMin} min` : ""}</div>
+          <Card className="flex items-center gap-2.5 px-3 py-2.5 rounded-2xl">
+            <span className="text-xl">🧭</span>
+            <div className="flex-1">
+              <div className="text-[13px] font-bold text-ink">{sim.moving ? "Navigating to" : "Arrived at"} {sim.navTarget === "pickup" ? activeOrder.pickup_name : activeOrder.drop_name}</div>
+              <div className="text-[11px] text-ink-400">{sim.distanceToTargetM != null ? (sim.distanceToTargetM >= 1000 ? (sim.distanceToTargetM / 1000).toFixed(1) + " km" : sim.distanceToTargetM + " m") : "—"}{sim.etaMin ? ` · ~${sim.etaMin} min` : ""}</div>
             </div>
-          </div>
+          </Card>
         )}
 
         {sim.phase === "OFFER" && sim.offer ? (
           <RequestCard offer={sim.offer} secsLeft={sim.offerSecsLeft} total={30} onAccept={acceptOffer} onReject={() => void rejectOffer()} disabled={busy} requestLabel={plat.requestLabel} pickupLabel={plat.pickupLabel} dropLabel={plat.dropLabel} />
         ) : activeOrder ? (
-          <section style={{ background: "var(--surface)", borderRadius: 16, padding: 16, boxShadow: "var(--shadow)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-              <span style={{ fontSize: 12, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 1 }}>Active {plat.kind === "food" ? "order" : "ride"}</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "var(--accent-dim)" }}>{activeOrder.status.replace(/_/g, " ")}</span>
+          <Card className="p-4">
+            <div className="flex justify-between items-baseline">
+              <span className="text-xs text-ink-400 uppercase tracking-wider font-semibold">Active {plat.kind === "food" ? "order" : "ride"}</span>
+              <span className="text-xs font-bold text-primary-600">{activeOrder.status.replace(/_/g, " ")}</span>
             </div>
-            <div style={{ display: "flex", gap: 4, margin: "12px 0" }} aria-label="Ride progress">
+            <div className="flex gap-1 my-3" aria-label="Ride progress">
               {STEPS.map((s, idx) => (
-                <div key={s.key} style={{ flex: 1, textAlign: "center" }}>
-                  <div style={{ height: 4, borderRadius: 2, background: idx <= curStep ? "var(--accent)" : "var(--border)" }} />
-                  <div style={{ fontSize: 9, marginTop: 4, color: idx === curStep ? "var(--text)" : "var(--muted)" }}>{plat.steps[idx]}</div>
+                <div key={s.key} className="flex-1 text-center">
+                  <div className="h-1 rounded-full" style={{ background: idx <= curStep ? "var(--accent)" : "var(--border)" }} />
+                  <div className={cn("text-[9px] mt-1", idx === curStep ? "text-ink font-semibold" : "text-ink-400")}>{plat.steps[idx]}</div>
                 </div>
               ))}
             </div>
-            <div style={{ display: "flex", gap: 12 }}>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 11, color: "var(--muted)" }}>{plat.dropLabel}</div>
-                <div style={{ fontSize: 15, fontWeight: 700 }}>{activeOrder.drop_name}</div>
+            <div className="flex gap-3">
+              <div className="flex-1">
+                <div className="text-[11px] text-ink-400">{plat.dropLabel}</div>
+                <div className="text-[15px] font-bold text-ink">{activeOrder.drop_name}</div>
               </div>
               <div>
-                <div style={{ fontSize: 11, color: "var(--muted)" }}>Earn</div>
-                <div style={{ fontSize: 15, fontWeight: 800 }}>₹{activeOrder.earnings}</div>
+                <div className="text-[11px] text-ink-400">Earn</div>
+                <div className="text-[15px] font-extrabold text-ink">₹{activeOrder.earnings}</div>
               </div>
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12, background: "var(--surface-2)", borderRadius: 10, padding: "8px 12px" }}>
-              <span style={{ fontSize: 12, color: "var(--muted)" }}>Collect (COD)</span>
-              <span style={{ fontSize: 16, fontWeight: 800 }}>₹{activeOrder.cod_amount}</span>
+            <div className="flex justify-between items-center mt-3 bg-canvas rounded-xl px-3 py-2">
+              <span className="text-xs text-ink-400">Collect (COD)</span>
+              <span className="text-base font-extrabold text-ink">₹{activeOrder.cod_amount}</span>
             </div>
-            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 10 }}>Customer: {activeOrder.customer_name}</div>
-          </section>
+            <div className="text-xs text-ink-400 mt-2.5">Customer: {activeOrder.customer_name}</div>
+          </Card>
         ) : justPaid ? (
-          <section style={{ background: "var(--surface)", border: "2px solid var(--accent)", borderRadius: 16, padding: 16, boxShadow: "var(--shadow)", animation: "voxrise 200ms ease" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-              <span style={{ fontSize: 22 }}>✅</span>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 15, fontWeight: 800 }}>{plat.kind === "food" ? "Order" : "Ride"} complete</div>
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>{justPaid.drop_name} · ₹{justPaid.cod_amount} collected</div>
+          <Card className="p-4 border-2" style={{ borderColor: "var(--accent)", animation: "voxrise 200ms ease" }}>
+            <div className="flex items-center gap-2.5 mb-3">
+              <span className="text-[22px]">✅</span>
+              <div className="flex-1">
+                <div className="text-[15px] font-extrabold text-ink">{plat.kind === "food" ? "Order" : "Ride"} complete</div>
+                <div className="text-xs text-ink-400">{justPaid.drop_name} · ₹{justPaid.cod_amount} collected</div>
               </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 18, fontWeight: 800 }}>+₹{justPaid.earnings}</div>
-                <div style={{ fontSize: 10, color: "var(--muted)" }}>earned</div>
+              <div className="text-right">
+                <div className="text-lg font-extrabold text-ink">+₹{justPaid.earnings}</div>
+                <div className="text-[10px] text-ink-400">earned</div>
               </div>
             </div>
-            <div style={{ display: "flex", gap: 4 }}>
+            <div className="flex gap-1">
               {STEPS.map((s, idx) => (
-                <div key={s.key} style={{ flex: 1, textAlign: "center" }}>
-                  <div style={{ height: 4, borderRadius: 2, background: "var(--accent)" }} />
-                  <div style={{ fontSize: 9, marginTop: 4, color: s.key === "PAID" ? "var(--text)" : "var(--muted)" }}>{plat.steps[idx]}</div>
+                <div key={s.key} className="flex-1 text-center">
+                  <div className="h-1 rounded-full" style={{ background: "var(--accent)" }} />
+                  <div className={cn("text-[9px] mt-1", s.key === "PAID" ? "text-ink font-semibold" : "text-ink-400")}>{plat.steps[idx]}</div>
                 </div>
               ))}
             </div>
-          </section>
+          </Card>
         ) : (
-          <section style={{ background: "var(--surface)", borderRadius: 16, padding: 20, textAlign: "center", boxShadow: "var(--shadow)" }}>
+          <Card className="p-5 text-center">
             {sim.phase === "OFFLINE" ? (
               <>
-                <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>You&apos;re offline</div>
-                <div style={{ fontSize: 13, color: "var(--muted)", marginBottom: 14 }}>Go online to start receiving requests — tap below or say &ldquo;go online&rdquo;.</div>
-                <button onClick={sim.goOnline} style={{ padding: "12px 28px", borderRadius: 12, border: "none", background: "var(--accent)", color: "var(--on-accent)", fontSize: 15, fontWeight: 800, cursor: "pointer" }}>Go Online</button>
+                <div className="text-[15px] font-bold text-ink mb-1.5">You&apos;re offline</div>
+                <div className="text-[13px] text-ink-600 mb-3.5">Go online to start receiving requests — tap below or say &ldquo;go online&rdquo;.</div>
+                <button onClick={sim.goOnline} className="px-7 py-3 rounded-xl text-[15px] font-extrabold cursor-pointer" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>Go Online</button>
               </>
             ) : sim.phase === "NO_RIDES" ? (
-              <div style={{ fontSize: 13, color: "var(--muted)" }}>No more rides in this demo. Reset in the dev panel to run it again.</div>
+              <div className="text-[13px] text-ink-400">No more rides in this demo. Reset in the dev panel to run it again.</div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
-                <div style={{ fontSize: 15, fontWeight: 700, animation: "voxblink 1.4s ease-in-out infinite" }}>Looking for rides…</div>
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>A request will arrive shortly.</div>
+              <div className="flex flex-col items-center gap-2">
+                <div className="text-[15px] font-bold text-ink" style={{ animation: "voxblink 1.4s ease-in-out infinite" }}>Looking for rides…</div>
+                <div className="text-xs text-ink-400">A request will arrive shortly.</div>
               </div>
             )}
-          </section>
+          </Card>
         )}
       </div>
 
       {/* Map fills the rest */}
-      <div style={{ flex: 1, minHeight: 220, padding: "0 12px 12px" }}>
+      <div className="flex-1 min-h-[220px] px-3 pb-3">
         <RideMap rider={sim.rider} pickup={pickup} drop={drop} pickupName={activeOrder?.pickup_name} dropName={activeOrder?.drop_name} navTarget={sim.navTarget} active={!!activeOrder} />
       </div>
 
       {/* Cash read-back (floats above the bubble) */}
       {pendingConfirm && (
-        <div style={{ position: "fixed", left: 12, right: 12, bottom: 96, maxWidth: 416, margin: "0 auto", zIndex: 55 }}>
-          <section style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--surface)", border: "2px solid var(--warn)", borderRadius: 14, padding: "12px 14px", boxShadow: "var(--shadow)" }}>
-            <span style={{ flex: 1, fontSize: 14, fontWeight: 600 }}>Collected ₹{pendingConfirm.amount}?</span>
-            <button onClick={confirmCash} disabled={busy} style={{ padding: "9px 18px", borderRadius: 10, border: "none", background: "var(--accent)", color: "var(--on-accent)", fontSize: 14, fontWeight: 800, cursor: "pointer" }}>Yes</button>
-            <button onClick={cancelConfirm} disabled={busy} style={{ padding: "9px 16px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface-2)", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>No</button>
-          </section>
+        <div className="fixed left-3 right-3 bottom-24 max-w-[416px] mx-auto z-[55]">
+          <Card className="flex items-center gap-2 border-2 px-3.5 py-3" style={{ borderColor: "var(--warn)" }}>
+            <span className="flex-1 text-sm font-semibold text-ink">Collected ₹{pendingConfirm.amount}?</span>
+            <Button size="sm" onClick={confirmCash} disabled={busy} style={{ background: "var(--accent)", color: "var(--on-accent)" }}>Yes</Button>
+            <Button size="sm" variant="secondary" onClick={cancelConfirm} disabled={busy}>No</Button>
+          </Card>
         </div>
       )}
 
       {/* The embedded VOX button */}
       <VoxBubble state={voice} onPress={handleVoice} feedback={feedback} speaking={speaking} disabled={voice === "processing"} handsFree={liveActive} />
 
-      {/* Tucked bottom-left: Hey VOX + SOS */}
-      <div style={{ position: "fixed", left: 12, bottom: 18, zIndex: 50, display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
-        {sttSupported && (() => {
-          const unavailable = handsFree && sim.online && (liveStatus === "error" || liveStatus === "stopped");
-          const live = liveActive && liveStatus === "listening";
-          const dot = !handsFree ? "var(--border)" : unavailable ? "var(--danger)" : live ? "#15a34a" : "var(--warn)";
-          const label = !handsFree ? "Hands-free off" : unavailable ? "Mic blocked — tap to talk" : live ? "Listening…" : sim.online ? "Starting…" : "Hands-free on";
-          return (
-            <button onClick={() => setHandsFree((v) => !v)} aria-pressed={handsFree}
-              title={unavailable ? "The browser speech service is unreachable here — tap the mic button to talk" : "Always-on listening while you're online — just speak, no tapping"}
-              style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", borderRadius: 999, border: "1px solid var(--border)", background: "var(--surface)", boxShadow: "var(--shadow)", cursor: "pointer", fontSize: 12, fontWeight: 700, color: unavailable ? "var(--danger)" : handsFree ? "#15a34a" : "var(--muted)" }}>
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: dot, animation: live ? "voxblink 1.2s ease-in-out infinite" : "none" }} />
-              🎙️ {label}
-            </button>
-          );
-        })()}
-        <button onClick={() => void send("EMERGENCY", undefined, { source: "manual" })} aria-label="Emergency SOS"
-          style={{ width: 44, height: 44, borderRadius: "50%", border: "1px solid var(--danger)", background: "var(--surface)", color: "var(--danger)", fontSize: 12, fontWeight: 800, cursor: "pointer", boxShadow: "var(--shadow)" }}>SOS</button>
-      </div>
-
-      {/* Dev + judge, tucked at the bottom */}
-      <div style={{ padding: "4px 12px 120px", display: "flex", flexDirection: "column", gap: 10 }}>
-        <button onClick={() => setPanelOpen(true)} style={{ alignSelf: "flex-start", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 999, padding: "6px 12px", fontSize: 11, fontWeight: 700, cursor: "pointer", boxShadow: "var(--shadow)" }}>
-          📊 VOX Trace{metrics.tapsOldWay ? ` · ~${metrics.tapsOldWay} taps saved` : ""}
-        </button>
+      {/* Bottom toolbar + dev/judge tools — in-flow (left: hands-free & SOS · right: trace),
+          so nothing collides with the floating mic. Extra bottom space clears the bubble. */}
+      <div className="px-3 pt-1 flex flex-col gap-2.5" style={{ paddingBottom: 104 }}>
+        <div className="flex items-center gap-2">
+          {sttSupported && (() => {
+            const unavailable = handsFree && sim.online && (liveStatus === "error" || liveStatus === "stopped");
+            const live = liveActive && liveStatus === "listening";
+            const dot = !handsFree ? "var(--border)" : unavailable ? "var(--danger)" : live ? "var(--color-success)" : "var(--warn)";
+            const label = !handsFree ? "Hands-free off" : unavailable ? "Mic blocked" : live ? "Listening…" : sim.online ? "Starting…" : "Hands-free on";
+            return (
+              <button onClick={() => setHandsFree((v) => !v)} aria-pressed={handsFree}
+                title={unavailable ? "The browser speech service is unreachable here — tap the mic button to talk" : "Always-on listening while you're online — just speak, no tapping"}
+                className={cn("flex items-center gap-1.5 px-2.5 py-[7px] rounded-full border border-line bg-paper shadow-vox cursor-pointer text-[11px] font-bold shrink-0",
+                  unavailable ? "text-danger" : handsFree ? "text-success" : "text-ink-400")}>
+                <span className="w-2 h-2 rounded-full" style={{ background: dot, animation: live ? "voxblink 1.2s ease-in-out infinite" : "none" }} />
+                🎙️ {label}
+              </button>
+            );
+          })()}
+          <button onClick={() => void send("EMERGENCY", undefined, { source: "manual" })} aria-label="Emergency SOS"
+            className="grid place-items-center w-9 h-9 rounded-full border border-danger bg-paper text-danger text-[11px] font-extrabold cursor-pointer shadow-vox shrink-0">SOS</button>
+          <div className="flex-1" />
+          <button onClick={() => setPanelOpen(true)} className="inline-flex items-center gap-1.5 bg-paper border border-line rounded-full px-3 py-1.5 text-[11px] font-bold cursor-pointer shadow-vox text-ink-600 shrink-0">
+            📊 VOX Trace{metrics.tapsOldWay ? ` · ~${metrics.tapsOldWay}` : ""}
+          </button>
+        </div>
         <DevPanel sim={sim} order={activeOrder} onCommand={runCommand} canCommand={voice !== "listening" && voice !== "processing"} scenarios={{ onNoisy: simulateNoisy, stt: simStt, net: simNet, toggleStt: toggleSimStt, toggleNet: toggleSimNet }} />
       </div>
       <DecisionPanel trace={trace} metrics={metrics} open={panelOpen} onClose={() => setPanelOpen(false)} />
     </main>
-  );
-}
-
-function Stat({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
-  return (
-    <div style={{ textAlign: "right" }}>
-      <div style={{ fontSize: 14, fontWeight: 800, color: accent ? "var(--accent)" : "var(--text)" }}>{value}</div>
-      <div style={{ fontSize: 10, color: "var(--muted)" }}>{label}</div>
     </div>
   );
 }
