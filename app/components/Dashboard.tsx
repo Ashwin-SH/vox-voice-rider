@@ -429,6 +429,20 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
         // `order` as-is until the next accept overwrites it (never shown while PAID).
         const newOrder = (d.order as Order | null) ?? null;
         setOrder(newOrder);
+        // The engine's MARK_DELIVERED asks "Did you collect the cash?" but returns
+        // PASSED (not CONFIRM_REQUIRED), so arm the cash read-back here. Without it a
+        // plain "yes" has no pending confirm to answer and reads as an unknown command —
+        // the rider would be stuck unless they first said "cash received". Now a spoken
+        // "yes" or a tap on "Yes" records the fare directly.
+        if (
+          dec?.validation === "PASSED" &&
+          dec.action === "MARK_DELIVERED" &&
+          newOrder?.status === "DELIVERED" &&
+          typeof newOrder.cod_amount === "number" &&
+          newOrder.cod_amount > 0
+        ) {
+          setPendingConfirm({ intent: "RECORD_CASH", amount: newOrder.cod_amount, orderId: newOrder.id });
+        }
         // Hold the finished ride briefly so the judge sees the journey complete
         // (the "Paid" step lights up) before it returns to searching.
         if (newOrder?.status === "PAID") {
@@ -983,8 +997,8 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
               <div className="text-[13px] text-ink-400">No more rides in this demo. Reset in the dev panel to run it again.</div>
             ) : (
               <div className="flex flex-col items-center gap-2">
-                <div className="text-[15px] font-bold text-ink" style={{ animation: "voxblink 1.4s ease-in-out infinite" }}>Looking for rides…</div>
-                <div className="text-xs text-ink-400">A request will arrive shortly.</div>
+                <div className="text-[15px] font-bold text-ink" style={{ animation: "voxblink 1.4s ease-in-out infinite" }}>Listening for ride requests…</div>
+                <div className="text-xs text-ink-400">VOX reads out the next request the moment a customer books.</div>
               </div>
             )}
           </Card>
@@ -1010,7 +1024,7 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
       {/* The embedded VOX button */}
       <VoxBubble state={voice} onPress={handleVoice} feedback={feedback} speaking={speaking} disabled={voice === "processing"} handsFree={liveActive} />
 
-      {/* Bottom toolbar + dev/judge tools — in-flow (left: hands-free & SOS · right: trace),
+      {/* Bottom toolbar + dev/judge tools — in-flow (left: hands-free · right: trace),
           so nothing collides with the floating mic. Extra bottom space clears the bubble. */}
       <div className="px-3 pt-1 flex flex-col gap-2.5" style={{ paddingBottom: 104 }}>
         <div className="flex items-center gap-2">
@@ -1029,8 +1043,6 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
               </button>
             );
           })()}
-          <button onClick={() => void send("EMERGENCY", undefined, { source: "manual" })} aria-label="Emergency SOS"
-            className="grid place-items-center w-9 h-9 rounded-full border border-danger bg-paper text-danger text-[11px] font-extrabold cursor-pointer shadow-vox shrink-0">SOS</button>
           <div className="flex-1" />
           <button onClick={() => setPanelOpen(true)} className="inline-flex items-center gap-1.5 bg-paper border border-line rounded-full px-3 py-1.5 text-[11px] font-bold cursor-pointer shadow-vox text-ink-600 shrink-0">
             📊 VOX Trace{metrics.tapsOldWay ? ` · ~${metrics.tapsOldWay}` : ""}

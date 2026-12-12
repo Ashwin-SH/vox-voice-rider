@@ -148,7 +148,11 @@ export function useRideSim(opts: {
         if (!cand) {
           setOffer(null);
           setOfferSecsLeft(0);
-          return; // phase derives to NO_RIDES
+          // No request in the pool yet — keep listening. A real customer booking
+          // (or a seeded demo ride) that lands while we wait is picked up live on
+          // the next poll, so the rider never has to refresh to receive it.
+          if (onlineRef.current && !activeRef.current) presentNextOffer(2500);
+          return;
         }
         // Show the offer immediately, but DON'T start the 30s countdown until the
         // spoken read-out has actually been delivered — otherwise slow (live) Sarvam

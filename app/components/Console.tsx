@@ -199,7 +199,6 @@ export default function Console({
   const stepIdx = Math.max(0, steps.findIndex((s) => s.state === session?.state));
   const stateInfo = friendlyState(session?.state, cashEnabled, data);
   const availActions = actions.filter((a) => a.name !== "EMERGENCY" && (!a.from || (!!session && a.from.includes(session.state))));
-  const sos = actions.find((a) => a.name === "EMERGENCY");
   const hasGeoNow = availActions.some((a) => a.needsLocation);
   const blocked = decision?.validation === "BLOCKED";
 
@@ -557,15 +556,9 @@ export default function Console({
           )}
         </div>
 
-        {/* Footer: SOS + reset */}
+        {/* Footer: reset */}
         <div style={{ display: "flex", gap: 8 }}>
-          {sos && (
-            <button onClick={() => post({ action: "EMERGENCY", params: {} })} disabled={busy}
-              style={{ flex: 1, background: "rgba(226,55,68,.12)", border: "1px solid #e23744", color: "#ff8088", fontWeight: 800, borderRadius: 10, padding: "12px", fontSize: 14, cursor: "pointer" }}>
-              🆘 Emergency SOS
-            </button>
-          )}
-          <button onClick={reset} style={{ ...ghostBtn, padding: "12px 16px" }}>Reset ride</button>
+          <button onClick={reset} style={{ ...ghostBtn, flex: 1, padding: "12px 16px" }}>Reset ride</button>
         </div>
 
         {!hasSarvam && (
