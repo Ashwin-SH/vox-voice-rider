@@ -125,7 +125,8 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
   const [handsFree, setHandsFree] = useState(true); // always-on listening while online (no tap, no wake word)
   const [sttSupported, setSttSupported] = useState(false); // browser SpeechRecognition available (fallback path)
   const [mediaCapable, setMediaCapable] = useState(false); // getUserMedia + AudioContext (our VAD pipeline)
-  const [langPicked, setLangPicked] = useState(true); // true on SSR → modal shown after mount only
+  const [langPicked, setLangPicked] = useState(true); // true on SSR → landing shown after mount only
+  const [landingStep, setLandingStep] = useState<"lang" | "role">("lang"); // which Landing step to open on
   const [liveStatus, setLiveStatus] = useState<"listening" | "error" | "stopped" | null>(null); // real hands-free mic state
   const [vadDisabled, setVadDisabled] = useState(false); // our noise pipeline hit a fatal → revert to browser STT for the session
   const micLevelRef = useRef(0); // live mic energy 0..1 for the bubble glow (ref: no re-render storm)
@@ -256,9 +257,11 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
         setVoiceLang(savedLang);
         replyLangRef.current = savedLang;
         langLockedRef.current = localStorage.getItem("vox.langLocked") === "1";
-      } else {
-        setLangPicked(false); // first visit → show the language modal
+        setLandingStep("role"); // language known → open the front door on role selection
       }
+      // Always show the landing front door on open so the user can pick a role
+      // (Driver / Customer / Admin) every time, not just on the first visit.
+      setLangPicked(false);
     } catch {
       /* ignore */
     }
@@ -876,7 +879,7 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
   return (
     <div className="min-h-[100dvh] flex justify-center" style={{ background: "#07070A" }}>
     <main className="w-full max-w-[440px] min-h-[100dvh] flex flex-col relative shadow-vox-lg" style={{ background: "var(--bg)" }}>
-      {!langPicked && <Landing onEnter={handlePickLang} />}
+      {!langPicked && <Landing onEnter={handlePickLang} initialLangCode={voiceLang} initialStep={landingStep} />}
 
       {/* VOX is the brand; the host platform is a small 'running on' label. */}
       <header className="flex items-center gap-2.5 px-4 py-3 bg-paper border-b border-line">

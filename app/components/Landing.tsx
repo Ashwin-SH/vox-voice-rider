@@ -18,10 +18,21 @@ const LANGS: Lang[] = [
   { code: "mr-IN", label: "Marathi", native: "मराठी" },
 ];
 
-export default function Landing({ onEnter }: { onEnter: (lang: string, locked: boolean) => void }) {
-  const [step, setStep] = useState<"lang" | "role">("lang");
-  const [lang, setLang] = useState<Lang>(LANGS[0]);
-  const [locked, setLocked] = useState(false);
+export default function Landing({
+  onEnter,
+  initialLangCode,
+  initialStep,
+}: {
+  onEnter: (lang: string, locked: boolean) => void;
+  initialLangCode?: string;
+  initialStep?: "lang" | "role";
+}) {
+  const savedLang = LANGS.find((l) => l.code === initialLangCode) ?? LANGS[0];
+  // A returning rider (language already saved) opens straight on the role picker,
+  // but the front door — Driver / Customer / Admin — always shows on load.
+  const [step, setStep] = useState<"lang" | "role">(initialStep ?? "lang");
+  const [lang, setLang] = useState<Lang>(savedLang);
+  const [locked, setLocked] = useState(Boolean(initialLangCode));
 
   const chooseLang = (l: Lang) => { setLang(l); setLocked(true); setStep("role"); };
   const skipLang = () => { setLang(LANGS[0]); setLocked(false); setStep("role"); };
