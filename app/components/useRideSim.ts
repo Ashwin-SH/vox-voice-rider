@@ -23,7 +23,7 @@ const SEED_GRACE_MS = 8000;
 const isRealBooking = (id: string) => id.startsWith("ord_0b");
 const TICK_MS = 200; // movement update cadence
 const SIM_MPS = 30; // floor marker speed (very short legs stay visible, not instant)
-const TARGET_LEG_SECONDS = 5; // each leg (pickup / drop) takes ~this long at 1× — distance-independent, so a long trip isn't a 2-minute wait
+const TARGET_LEG_SECONDS = 20; // each leg (pickup / drop) takes ~this long at 1× — long enough that the rider is visibly mid-journey (so the geofence "you're still X m away" is demonstrable), but distance-independent so a long trip isn't a 2-minute wait
 const REAL_MPS = 5.5; // ~20 km/h, used only for a believable ETA in minutes
 const ARRIVE_M = 25; // snap-to-target distance that counts as "arrived"
 
@@ -408,7 +408,7 @@ export function useRideSim(opts: {
     setNavTarget(null);
     setMoving(false);
     setDistanceToTargetM(null);
-    setSpeedMult(4);
+    setSpeedMult(1); // 1× ≈ TARGET_LEG_SECONDS per leg — keep the geofence window demoable after a reset (was 4×, which collapsed each leg to ~5s)
     refreshStats();
   }, [refreshStats]);
 

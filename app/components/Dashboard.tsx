@@ -121,6 +121,7 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
   const [simNet, setSimNet] = useState(false); // armed: next engine call fails
   const sttFailRef = useRef(false);
   const netFailRef = useRef(false);
+  const clarifyThrottleRef = useRef(0); // last time hands-free said "I didn't catch that" — throttles so background chatter can't nag-loop
   const [platform, setPlatform] = useState<PlatformId>("rapido");
   const [handsFree, setHandsFree] = useState(true); // always-on listening while online (no tap, no wake word)
   const [sttSupported, setSttSupported] = useState(false); // browser SpeechRecognition available (fallback path)
@@ -653,9 +654,21 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
       // trace as a real NOOP/CLARIFY decision (this is the misheard-recovery proof).
       if (!r.intent || r.intent === "UNKNOWN" || effConf < CONFIDENCE_FLOOR) {
         // Hands-free hears everything — a rider talking to a customer, a horn, the
-        // radio. When it isn't a command, stay silent and keep listening; don't nag
-        // or flood the trace with noise. (A deliberate tap still gets a clarify.)
-        if (ambient) { setVoice("idle"); return; }
+        // radio. We DO want it to recover audibly from a misheard command ("I didn't
+        // catch that"), but not nag on every scrap of background speech. So for ambient
+        // capture we clarify only when the capture looks like a deliberate phrase
+        // (≥2 words, not a cough or VOX's own tail) AND we haven't just clarified —
+        // one clarify per cooldown. Pure noise / rapid chatter still stays silent.
+        if (ambient) {
+          const CLARIFY_COOLDOWN_MS = 6000;
+          const words = transcript.trim().split(/\s+/).filter(Boolean).length;
+          const now = Date.now();
+          if (words < 2 || now - clarifyThrottleRef.current < CLARIFY_COOLDOWN_MS) {
+            setVoice("idle");
+            return;
+          }
+          clarifyThrottleRef.current = now;
+        }
         const intent = (r.intent as IntentType) || "UNKNOWN";
         pushTrace({
           source: "voice", transcript, intent, language, confidence,
