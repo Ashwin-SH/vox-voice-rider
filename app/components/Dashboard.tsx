@@ -125,7 +125,7 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
   const [handsFree, setHandsFree] = useState(true); // always-on listening while online (no tap, no wake word)
   const [sttSupported, setSttSupported] = useState(false); // browser SpeechRecognition available (fallback path)
   const [mediaCapable, setMediaCapable] = useState(false); // getUserMedia + AudioContext (our VAD pipeline)
-  const [langPicked, setLangPicked] = useState(true); // true on SSR → landing shown after mount only
+  const [langPicked, setLangPicked] = useState(false); // false on SSR → the landing role-picker is the FIRST paint, so the driver screen never flashes first on a scan
   const [landingStep, setLandingStep] = useState<"lang" | "role">("lang"); // which Landing step to open on
   const [liveStatus, setLiveStatus] = useState<"listening" | "error" | "stopped" | null>(null); // real hands-free mic state
   const [vadDisabled, setVadDisabled] = useState(false); // our noise pipeline hit a fatal → revert to browser STT for the session

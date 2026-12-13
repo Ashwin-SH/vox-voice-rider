@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Mic, Bike, Building2, MapPin, ArrowRight } from "lucide-react";
 import { cn } from "./ui";
 
@@ -33,6 +33,19 @@ export default function Landing({
   const [step, setStep] = useState<"lang" | "role">(initialStep ?? "lang");
   const [lang, setLang] = useState<Lang>(savedLang);
   const [locked, setLocked] = useState(Boolean(initialLangCode));
+
+  // The picker now renders on first paint (before the client knows a language was
+  // saved), so a returning user mounts on the language step. When the saved-language
+  // signal arrives, jump straight to the role step — but never pull a fresh user who
+  // is mid-choosing back to language.
+  useEffect(() => {
+    if (initialStep === "role" && initialLangCode) {
+      setLang(savedLang);
+      setLocked(true);
+      setStep("role");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialStep, initialLangCode]);
 
   const chooseLang = (l: Lang) => { setLang(l); setLocked(true); setStep("role"); };
   const skipLang = () => { setLang(LANGS[0]); setLocked(false); setStep("role"); };
