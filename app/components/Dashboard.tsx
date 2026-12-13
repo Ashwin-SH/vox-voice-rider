@@ -129,6 +129,7 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
   const [landingStep, setLandingStep] = useState<"lang" | "role">("lang"); // which Landing step to open on
   const [liveStatus, setLiveStatus] = useState<"listening" | "error" | "stopped" | null>(null); // real hands-free mic state
   const [vadDisabled, setVadDisabled] = useState(false); // our noise pipeline hit a fatal → revert to browser STT for the session
+  const [vadOptIn, setVadOptIn] = useState(false); // ?vad=1 opts into the noise-robust VAD→Groq pipeline; default off (proven browser path)
   const micLevelRef = useRef(0); // live mic energy 0..1 for the bubble glow (ref: no re-render storm)
 
   const speech = useVoice();
@@ -246,6 +247,12 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
     setMediaCapable(
       !!navigator.mediaDevices?.getUserMedia && ("AudioContext" in window || "webkitAudioContext" in window)
     );
+    try {
+      // Opt into the noise-robust VAD→Groq pipeline only when the URL asks for it.
+      setVadOptIn(new URLSearchParams(window.location.search).get("vad") === "1");
+    } catch {
+      /* ignore */
+    }
     try {
       if (localStorage.getItem("vox.handsFree") === "0") setHandsFree(false);
     } catch {
@@ -766,12 +773,12 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
       try {
         wakeStopRef.current();
         setVoice("listening");
-        // Keyless STT is the BROWSER recogniser: asked to listen in hi-IN/kn-IN it
-        // returns native script, which the romanized rule interpreter can't match.
-        // So keyless always listens in en-IN — the browser then writes Hinglish in
-        // Latin ("order le lo", "haan"), which the rules understand. With a Sarvam
-        // key the model understands any script, so the picked language is used.
-        heard = hasServerStt ? await speech.listenSarvam() : await speech.listen("en-IN");
+        // Default to the browser recogniser (reliable) in the chosen language; the
+        // interpret pipeline's LLM handles any script a non-Latin language returns.
+        // Server STT (Groq) is used only when the noise pipeline is opted in (?vad=1)
+        // or when this browser has no speech engine at all.
+        const useServerTap = (vadOptIn && hasServerStt) || !sttSupported;
+        heard = useServerTap ? await speech.listenSarvam() : await speech.listen(voiceLang);
       } catch {
         setFeedback("Didn't hear anything — tap VOX and speak.");
         setVoice("idle");
@@ -781,7 +788,7 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
     } finally {
       voiceActiveRef.current = false;
     }
-  }, [voice, hasServerStt, speech, voiceLang, processUtterance, say]);
+  }, [voice, hasServerStt, sttSupported, vadOptIn, speech, voiceLang, processUtterance, say]);
 
   // Hands-free: a final utterance from the always-on recogniser. We already have the
   // text (no mic to open, no record window), so route it straight through the shared
@@ -821,19 +828,19 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
   const toggleSimStt = useCallback(() => setSimStt((v) => { const n = !v; sttFailRef.current = n; return n; }), []);
   const toggleSimNet = useCallback(() => setSimNet((v) => { const n = !v; netFailRef.current = n; return n; }), []);
 
-  // Our noise-robust pipeline runs when a Sarvam key is present and the device can do
-  // getUserMedia + AudioContext — it does NOT need the browser speech engine (it is what
-  // we're replacing). The browser SpeechRecognition fallback runs otherwise, or if the
-  // VAD path hits a fatal (onFatal → vadDisabled). So hands-free works as long as EITHER
-  // path is available.
-  const useVadPath = hasServerStt && mediaCapable && !vadDisabled;
-  const voiceCapable = sttSupported || (hasSarvam && mediaCapable);
+  // Hands-free capture has two listeners, exactly ONE active at a time:
+  //   - browser SpeechRecognition (useLiveListen) — the proven, reliable default.
+  //   - our noise-robust VAD → Groq Whisper pipeline (useLiveListenVad) — OPT-IN via
+  //     ?vad=1, so the demo always runs on the dependable path while the noise
+  //     pipeline stays available to show when conditions are good. It also needs a
+  //     server STT key + getUserMedia/AudioContext, and self-disables (vadDisabled)
+  //     after repeated STT failures, falling back to the browser engine.
+  const useVadPath = vadOptIn && hasServerStt && mediaCapable && !vadDisabled;
+  const voiceCapable = sttSupported || useVadPath;
   // Always-on hands-free listening while online: the rider just speaks. Torn down
   // during a tap capture and whenever VOX is talking (half-duplex), so it never
   // transcribes VOX's own voice.
   const liveActive = handsFree && voiceCapable && sim.online && (voice === "idle" || voice === "confirm") && !speaking;
-  //
-  // Two listeners, exactly ONE active at a time.
   useLiveListenVad(
     liveActive && useVadPath,
     voiceLang,
@@ -843,7 +850,7 @@ export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
     (level) => { micLevelRef.current = level; },
     () => setVadDisabled(true)
   );
-  useLiveListen(liveActive && !useVadPath && sttSupported, hasSarvam ? voiceLang : "en-IN", handleAmbient, wakeStopRef, setLiveStatus);
+  useLiveListen(liveActive && !useVadPath && sttSupported, voiceLang, handleAmbient, wakeStopRef, setLiveStatus);
   // Clear stale status when hands-free is turned off.
   useEffect(() => { if (!handsFree) setLiveStatus(null); }, [handsFree]);
 
