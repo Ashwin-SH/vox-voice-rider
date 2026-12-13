@@ -22,7 +22,8 @@ const SEED_GRACE_MS = 8000;
 // rides are "ord_1…"/"ord_f…". This is how the sim prioritises a real request.
 const isRealBooking = (id: string) => id.startsWith("ord_0b");
 const TICK_MS = 200; // movement update cadence
-const SIM_MPS = 30; // demo marker speed (fast, so legs take seconds)
+const SIM_MPS = 30; // floor marker speed (very short legs stay visible, not instant)
+const TARGET_LEG_SECONDS = 5; // each leg (pickup / drop) takes ~this long at 1× — distance-independent, so a long trip isn't a 2-minute wait
 const REAL_MPS = 5.5; // ~20 km/h, used only for a believable ETA in minutes
 const ARRIVE_M = 25; // snap-to-target distance that counts as "arrived"
 
@@ -87,7 +88,7 @@ export function useRideSim(opts: {
   const [navTarget, setNavTarget] = useState<"pickup" | "drop" | null>(null);
   const [distanceToTargetM, setDistanceToTargetM] = useState<number | null>(null);
   const [moving, setMoving] = useState(false);
-  const [speedMult, setSpeedMult] = useState(4);
+  const [speedMult, setSpeedMult] = useState(1); // 1× ≈ TARGET_LEG_SECONDS per leg; dev can speed up
   const [earnings, setEarnings] = useState(0);
   const [rides, setRides] = useState(0);
 
@@ -110,6 +111,7 @@ export function useRideSim(opts: {
   kindRef.current = kind;
   const speedRef = useRef(speedMult);
   speedRef.current = speedMult;
+  const legSpeedRef = useRef<number>(SIM_MPS); // per-leg m/s so each leg takes ~TARGET_LEG_SECONDS
   const movingRef = useRef(false);
   movingRef.current = moving;
   const navTargetRef = useRef(navTarget);
@@ -271,15 +273,19 @@ export function useRideSim(opts: {
       legStartedRef.current = key;
       if (leg === "pickup") {
         const start = HOME;
+        const dist = distanceMeters(start, { lat: o.pickup_lat, lng: o.pickup_lng });
+        legSpeedRef.current = Math.max(SIM_MPS, dist / TARGET_LEG_SECONDS); // ~TARGET_LEG_SECONDS regardless of distance
         setRider(start);
         setNavTarget("pickup");
-        setDistanceToTargetM(distanceMeters(start, { lat: o.pickup_lat, lng: o.pickup_lng }));
+        setDistanceToTargetM(dist);
         setMoving(true);
       } else if (leg === "drop") {
         const start = { lat: o.pickup_lat, lng: o.pickup_lng };
+        const dist = distanceMeters(start, { lat: o.drop_lat, lng: o.drop_lng });
+        legSpeedRef.current = Math.max(SIM_MPS, dist / TARGET_LEG_SECONDS);
         setRider(start);
         setNavTarget("drop");
-        setDistanceToTargetM(distanceMeters(start, { lat: o.drop_lat, lng: o.drop_lng }));
+        setDistanceToTargetM(dist);
         setMoving(true);
       } else if (leg === "done") {
         setNavTarget(null);
@@ -299,7 +305,7 @@ export function useRideSim(opts: {
         target === "pickup" ? { lat: o.pickup_lat, lng: o.pickup_lng } : { lat: o.drop_lat, lng: o.drop_lng };
       const cur = riderRef.current;
       const remaining = distanceMeters(cur, dest);
-      const step = SIM_MPS * speedRef.current * (TICK_MS / 1000);
+      const step = legSpeedRef.current * speedRef.current * (TICK_MS / 1000);
       if (remaining <= ARRIVE_M || remaining <= step) {
         riderRef.current = dest;
         setRider(dest);

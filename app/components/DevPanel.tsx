@@ -74,7 +74,7 @@ export default function DevPanel({
           <div>
             <Label>Movement {inRide ? "" : "(start a ride first)"}</Label>
             <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
-              {[2, 4, 8].map((m) => (
+              {[1, 2, 4].map((m) => (
                 <button
                   key={m}
                   onClick={() => sim.setSpeed(m)}
