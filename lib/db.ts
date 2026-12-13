@@ -127,12 +127,31 @@ export async function ensureSchema(): Promise<void> {
       // won't add a new column or constraint to a table that already exists.
       await p.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cod_amount INTEGER NOT NULL DEFAULT 0`);
       await p.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'ride'`);
+      // Customer identity arrived after the first deploy; a pre-existing volume's
+      // orders table lacks these, and every order query selects them. Add with a
+      // default so the ALTER succeeds on a non-empty table, then backfill below.
+      await p.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_name TEXT NOT NULL DEFAULT ''`);
+      await p.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_phone TEXT NOT NULL DEFAULT ''`);
       // Backfill the seed orders' COD on an old volume (seed won't re-run once the
       // table is non-empty); only touches rows still at the 0 default.
       await p.query(`
         UPDATE orders SET cod_amount = v.cod
         FROM (VALUES ('ord_1001', 320), ('ord_1002', 250), ('ord_1003', 180)) AS v(id, cod)
         WHERE orders.id = v.id AND orders.cod_amount = 0
+      `);
+      // Backfill the seed orders' customer identity on an old volume (only rows
+      // still at the '' default), so read-outs name the rider/customer as intended.
+      await p.query(`
+        UPDATE orders SET customer_name = v.name, customer_phone = v.phone
+        FROM (VALUES
+          ('ord_1001', 'Priya', '+91 90000 11111'),
+          ('ord_1002', 'Arjun', '+91 90000 22222'),
+          ('ord_1003', 'Sana',  '+91 90000 33333'),
+          ('ord_f01',  'Rohan', '+91 90000 44444'),
+          ('ord_f02',  'Divya', '+91 90000 55555'),
+          ('ord_f03',  'Kabir', '+91 90000 66666')
+        ) AS v(id, name, phone)
+        WHERE orders.id = v.id AND orders.customer_name = ''
       `);
       // Named status constraint applied idempotently — CREATE TABLE IF NOT EXISTS
       // won't add a CHECK to a table from an existing volume, so enforce it here.
