@@ -14,6 +14,13 @@ import { distanceMeters } from "@/lib/geo";
 const HOME: GeoPoint = { lat: 12.9308, lng: 77.5838 };
 
 const OFFER_SECONDS = 30; // how long a request stays on offer (room to hear the read-out + reply)
+// On going online, wait this long for an ACTUAL customer booking before falling back
+// to the pre-seeded demo rides — so a live request from the customer app is received
+// first, and the demo rides only fill in if no real one is coming.
+const SEED_GRACE_MS = 8000;
+// Customer-app bookings use the "ord_0b…" id prefix (POST /api/rides); seeded demo
+// rides are "ord_1…"/"ord_f…". This is how the sim prioritises a real request.
+const isRealBooking = (id: string) => id.startsWith("ord_0b");
 const TICK_MS = 200; // movement update cadence
 const SIM_MPS = 30; // demo marker speed (fast, so legs take seconds)
 const REAL_MPS = 5.5; // ~20 km/h, used only for a believable ETA in minutes
@@ -90,6 +97,7 @@ export function useRideSim(opts: {
   const skipRef = useRef<Set<string>>(new Set()); // declined/expired request ids
   const offerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deadlineRef = useRef<number>(0);
+  const graceUntilRef = useRef<number>(0); // until this time, hold back seeded demo rides (wait for a real booking)
   const onlineRef = useRef(false);
   onlineRef.current = online;
   const onOfferRef = useRef(onOffer);
@@ -142,16 +150,19 @@ export function useRideSim(opts: {
           /* leave empty */
         }
         if (!onlineRef.current || activeRef.current) return;
-        const cand = list
-          .filter((o) => !skipRef.current.has(o.id))
-          .sort((a, b) => a.id.localeCompare(b.id))[0];
+        const avail = list.filter((o) => !skipRef.current.has(o.id));
+        const real = avail.filter((o) => isRealBooking(o.id)).sort((a, b) => a.id.localeCompare(b.id));
+        const seeds = avail.filter((o) => !isRealBooking(o.id)).sort((a, b) => a.id.localeCompare(b.id));
+        // Prefer an ACTUAL customer booking. Hold the pre-seeded demo rides back until
+        // the grace window (armed on going online) elapses, so a driver who just came
+        // online waits briefly and receives a real request first when one is coming.
+        const cand = real[0] ?? (Date.now() >= graceUntilRef.current ? seeds[0] : undefined);
         if (!cand) {
           setOffer(null);
           setOfferSecsLeft(0);
-          // No request in the pool yet — keep listening. A real customer booking
-          // (or a seeded demo ride) that lands while we wait is picked up live on
-          // the next poll, so the rider never has to refresh to receive it.
-          if (onlineRef.current && !activeRef.current) presentNextOffer(2500);
+          // Nothing to show yet — pool empty, or only demo rides during the grace wait.
+          // Keep listening so a real booking that lands is picked up live.
+          if (onlineRef.current && !activeRef.current) presentNextOffer(1500);
           return;
         }
         // Show the offer immediately, but DON'T start the 30s countdown until the
@@ -187,6 +198,29 @@ export function useRideSim(opts: {
     }, 250);
     return () => clearInterval(id);
   }, [offer, presentNextOffer]);
+
+  // While a SEEDED demo ride is on offer (online & idle), keep watching for a real
+  // customer booking and preempt the demo ride the instant one lands — so a ride
+  // booked from the customer app always reaches the driver, even if it arrives after
+  // the demo rides have filled in.
+  useEffect(() => {
+    if (!online || activeOrder || !offer || isRealBooking(offer.id)) return;
+    const id = setInterval(async () => {
+      if (!onlineRef.current || activeRef.current) return;
+      try {
+        const r = await fetch(`/api/orders?status=AVAILABLE&kind=${kindRef.current}`, { cache: "no-store" });
+        const d = await r.json();
+        const list: Order[] = Array.isArray(d.orders) ? d.orders : [];
+        const hasReal = list.some((o) => isRealBooking(o.id) && !skipRef.current.has(o.id));
+        if (hasReal && offerRef.current && !isRealBooking(offerRef.current.id)) {
+          presentNextOffer(0); // re-pick → prefers the real booking, replacing the seed
+        }
+      } catch {
+        /* ignore */
+      }
+    }, 2500);
+    return () => clearInterval(id);
+  }, [online, activeOrder, offer, presentNextOffer]);
 
   // Platform switched (ride ↔ food) while idle → swap the offer pool and re-present.
   // No-op on mount (offline) and while a ride is active (switching is blocked then).
@@ -293,6 +327,7 @@ export function useRideSim(opts: {
     setOnline(true);
     onlineRef.current = true;
     skipRef.current.clear(); // fresh offer pool each time online — recover from a prior exhaust ("no rides")
+    graceUntilRef.current = Date.now() + SEED_GRACE_MS; // wait for a real request before demo rides
     presentNextOffer(2200);
   }, [presentNextOffer]);
 
@@ -314,6 +349,7 @@ export function useRideSim(opts: {
 
   const triggerRequest = useCallback(() => {
     if (!onlineRef.current || activeRef.current) return;
+    graceUntilRef.current = 0; // dev "force a request now" — don't wait out the grace window
     presentNextOffer(200);
   }, [presentNextOffer]);
 

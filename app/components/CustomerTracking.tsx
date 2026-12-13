@@ -341,8 +341,8 @@ function TrackingView({ orderId, hasSarvam, onEnded }: { orderId: string; hasSar
                 <span className="absolute h-20 w-20 rounded-full bg-primary-500/20" style={{ animation: "voxsonar 1.8s ease-out infinite" }} />
                 <span className="relative grid place-items-center h-16 w-16 rounded-full bg-primary-500/15 text-primary-400"><Bike size={30} /></span>
               </span>
-              <div className="text-[19px] font-extrabold text-ink">Finding your ride…</div>
-              <p className="text-[13px] text-ink-500 mt-1.5">Matching you with a nearby partner.</p>
+              <div className="text-[19px] font-extrabold text-ink">Ride requested ✓</div>
+              <p className="text-[13px] text-ink-500 mt-1.5">Sent to nearby partners — matching you now.</p>
             </div>
           </div>
           <div className="rounded-2xl border border-line bg-paper p-4 mb-3">
