@@ -5,6 +5,6 @@ import Dashboard from "./components/Dashboard";
 export const dynamic = "force-dynamic";
 
 export default function Home() {
-  const { hasGemini, hasSarvam, provider } = getVoiceConfig();
-  return <Dashboard hasGemini={hasGemini} hasSarvam={hasSarvam} voiceProvider={provider} />;
+  const { hasGemini, hasSarvam, hasGroq, provider } = getVoiceConfig();
+  return <Dashboard hasGemini={hasGemini} hasSarvam={hasSarvam} hasGroq={hasGroq} voiceProvider={provider} />;
 }

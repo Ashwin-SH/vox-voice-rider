@@ -98,10 +98,15 @@ function playExpiry() {
 interface Props {
   hasGemini: boolean;
   hasSarvam: boolean;
+  hasGroq: boolean;
   voiceProvider: string;
 }
 
-export default function Dashboard({ hasGemini, hasSarvam }: Props) {
+export default function Dashboard({ hasGemini, hasSarvam, hasGroq }: Props) {
+  // Any server-side STT (Groq's free Whisper OR Sarvam) lets us run the recording /
+  // VAD pipeline through /api/stt. TTS stays Sarvam-only (hasSarvam), falling back to
+  // the browser voice otherwise. So dropping a dead Sarvam key keeps hands-free working.
+  const hasServerStt = hasSarvam || hasGroq;
   const [order, setOrder] = useState<Order | null>(null);
   const [voice, setVoice] = useState<VoiceState>("idle");
   const [feedback, setFeedback] = useState<string>("Go online to start receiving rides.");
@@ -729,11 +734,11 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
   // Push-to-talk (and wake): listen on the mic, then run the shared pipeline.
   const handleVoice = useCallback(async () => {
     if (voice === "listening") {
-      if (hasSarvam) speech.stopRecording();
+      if (hasServerStt) speech.stopRecording();
       return;
     }
     if (voice === "processing" || busyRef.current || voiceActiveRef.current) return;
-    if (!hasSarvam && !speech.isSupported) {
+    if (!hasServerStt && !speech.isSupported) {
       setFeedback("Voice isn't available in this browser — use the controls below.");
       flash("blocked", 1800);
       return;
@@ -763,7 +768,7 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
         // So keyless always listens in en-IN — the browser then writes Hinglish in
         // Latin ("order le lo", "haan"), which the rules understand. With a Sarvam
         // key the model understands any script, so the picked language is used.
-        heard = hasSarvam ? await speech.listenSarvam() : await speech.listen("en-IN");
+        heard = hasServerStt ? await speech.listenSarvam() : await speech.listen("en-IN");
       } catch {
         setFeedback("Didn't hear anything — tap VOX and speak.");
         setVoice("idle");
@@ -773,7 +778,7 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
     } finally {
       voiceActiveRef.current = false;
     }
-  }, [voice, hasSarvam, speech, voiceLang, processUtterance, say]);
+  }, [voice, hasServerStt, speech, voiceLang, processUtterance, say]);
 
   // Hands-free: a final utterance from the always-on recogniser. We already have the
   // text (no mic to open, no record window), so route it straight through the shared
@@ -818,7 +823,7 @@ export default function Dashboard({ hasGemini, hasSarvam }: Props) {
   // we're replacing). The browser SpeechRecognition fallback runs otherwise, or if the
   // VAD path hits a fatal (onFatal → vadDisabled). So hands-free works as long as EITHER
   // path is available.
-  const useVadPath = hasSarvam && mediaCapable && !vadDisabled;
+  const useVadPath = hasServerStt && mediaCapable && !vadDisabled;
   const voiceCapable = sttSupported || (hasSarvam && mediaCapable);
   // Always-on hands-free listening while online: the rider just speaks. Torn down
   // during a tap capture and whenever VOX is talking (half-duplex), so it never
